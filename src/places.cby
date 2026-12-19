@@ -119,13 +119,13 @@ object places {
 	// another computer's: for each, the one changed last wins
 	void merge_bookmarks const json &Theirs {
 		for B in Theirs {
-			str A = B["a"].str_or("")
-			long M = B["m"].long_or(0)
+			str A = B["a"].str_or ""
+			long M = B["m"].long_or 0
 			if A == "" {
 				continue
 			}
 			list str Values = {A.copy}
-			str Mine = Db.value_with("SELECT coalesce(max(modified), -1) FROM bookmarks WHERE address = ?", Values)
+			str Mine = Db.value_with "SELECT coalesce(max(modified), -1) FROM bookmarks WHERE address = ?", Values
 			if M > Mine.to_long {
 				Db.run_with "INSERT INTO bookmarks (title, address, modified, deleted) VALUES (?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET title = excluded.title, modified = excluded.modified, deleted = excluded.deleted", {B["t"].str_or(""), A.copy, M.text, B["d"].bool_or(false) ? "1" : "0"}
 			}
@@ -156,7 +156,7 @@ object places {
 	// another computer's: the visits most counted, the last visit latest;
 	// forgotten on either, forgotten on both
 	void merge_history const json &Theirs {
-		long Forgotten = Theirs["forgotten"].long_or(0)
+		long Forgotten = Theirs["forgotten"].long_or 0
 		if Forgotten > history_forgotten {
 			Db.run_with "INSERT INTO meta (name, value) VALUES ('history forgotten', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value", {Forgotten.text}
 			// (history's last visits are in seconds)
@@ -164,8 +164,8 @@ object places {
 		}
 		long Since = history_forgotten
 		for P in Theirs["pages"] {
-			str A = P["a"].str_or("")
-			long Last = P["l"].long_or(0)
+			str A = P["a"].str_or ""
+			long Last = P["l"].long_or 0
 			if A == "" || Last * 1000 <= Since {
 				continue
 			}

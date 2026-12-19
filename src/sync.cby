@@ -85,7 +85,7 @@ object syncer {
 
 	// set up on the first computer: a new sync key
 	str begin const str &Typed, const str &AccountToken {
-		Server = server_address(Typed)
+		Server = server_address Typed
 		Token = AccountToken.trim
 		str Why = check
 		if Why != "" {
@@ -115,9 +115,9 @@ object syncer {
 			return "That sync code isn't whole: copy all of it"
 		}
 		json J = json.read Text
-		Server = J["s"].str_or("")
-		Token = J["t"].str_or("")
-		Key = J["k"].str_or("")
+		Server = J["s"].str_or ""
+		Token = J["t"].str_or ""
+		Key = J["k"].str_or ""
 		str Why = check
 		if Why != "" {
 			Server = ""
@@ -202,8 +202,8 @@ object syncer {
 		str Theirs
 		if Status == 200 {
 			json Kept = Get.answer_json
-			Version = Kept["version"].long_or(0)
-			Theirs = Kept["data"].str_or("")
+			Version = Kept["version"].long_or 0
+			Theirs = Kept["data"].str_or ""
 		} else if Status != 404 {
 			Problem = Status == 0 ? "Cabweb couldn't reach " + Server : "The server said " + Status.text + " to " + Name
 			return false
@@ -215,16 +215,16 @@ object syncer {
 					Problem = "The server's " + Name + " are locked with another sync key: join again with a sync code from a computer that syncs"
 					return false
 				}
-				TheirText = secrets.unlock_with_key(Theirs, Key)
+				TheirText = secrets.unlock_with_key Theirs, Key
 				merge Name, json.read(TheirText), Places, Vault
 			}
-			str Merged = mine(Name, Places, Vault)
+			str Merged = mine Name, Places, Vault
 			if Merged == TheirText {
 				return true   // (the server has it all already)
 			}
 			json Put = json.lookup
 			Put["version"] = Version
-			Put["data"] = secrets.lock_with_key(Merged, Key)
+			Put["data"] = secrets.lock_with_key Merged, Key
 			networks.request Send = ask "/v1/c/" + Name
 			Send.set_method "PUT"
 			Send.set_json Put
@@ -234,8 +234,8 @@ object syncer {
 			} else if Said == 409 {
 				// (another computer was first: its copy merged in, and again)
 				json Newer = Send.answer_json
-				Version = Newer["version"].long_or(0)
-				Theirs = Newer["data"].str_or("")
+				Version = Newer["version"].long_or 0
+				Theirs = Newer["data"].str_or ""
 			} else {
 				Problem = Said == 0 ? "Cabweb couldn't reach " + Server : "The server said " + Said.text + " to " + Name
 				return false

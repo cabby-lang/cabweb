@@ -408,9 +408,9 @@ object browser : gtk.window {
 			ask_open_file import_chosen
 		} else if M.starts_with "sync begin " {
 			str Text = M[11 to M.length - 1]
-			if json.can_read(Text) {
+			if json.can_read Text {
 				json J = json.read Text
-				SyncSaid = Sync.begin(J["s"].str_or(""), J["t"].str_or(""))
+				SyncSaid = Sync.begin J["s"].str_or(""), J["t"].str_or("")
 				if SyncSaid == "" {
 					sync_now
 				}
@@ -418,7 +418,7 @@ object browser : gtk.window {
 			show_own "sync"
 		} else if M.starts_with "sync join " {
 			str Code = M[10 to M.length - 1]
-			SyncSaid = Sync.join(Code)
+			SyncSaid = Sync.join Code
 			if SyncSaid == "" {
 				sync_now
 			}

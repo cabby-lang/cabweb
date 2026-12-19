@@ -48,7 +48,7 @@ object sync_server {
 			return ""
 		}
 		str Token = Auth[7 to Auth.length - 1]
-		str Where = account_folder(Token)
+		str Where = account_folder Token
 		return directories.exists(Where) ? Where : ""
 	}
 
@@ -95,9 +95,9 @@ object sync_server {
 			json Sent = json.read Body
 			long Was = Sent["version"].long_or(-1)
 			long Now = 0
-			if files.exists(File) {
+			if files.exists File {
 				json Kept = json.read files.read(File)
-				Now = Kept["version"].long_or(0)
+				Now = Kept["version"].long_or 0
 			}
 			if Was != Now {
 				// (another computer was first: the newest, to merge with)
@@ -106,7 +106,7 @@ object sync_server {
 			}
 			json Keep = json.lookup
 			Keep["version"] = Now + 1
-			Keep["data"] = Sent["data"].str_or("")
+			Keep["data"] = Sent["data"].str_or ""
 			files.write File + ".new", Keep.text
 			files.rename File + ".new", File
 			json Answer = json.lookup

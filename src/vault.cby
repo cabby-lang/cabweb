@@ -113,17 +113,17 @@ object vault {
 	// wins; never-for sites from both
 	void merge const json &Theirs {
 		for L in Theirs["logins"] {
-			str Site = L["site"].str_or("")
-			str User = L["user"].str_or("")
-			long M = L["modified"].long_or(0)
+			str Site = L["site"].str_or ""
+			str User = L["user"].str_or ""
+			long M = L["modified"].long_or 0
 			bool Found
 			for I in Logins.length {
 				if Logins[I].Site == Site && Logins[I].User == User {
 					Found = true
 					if M > Logins[I].Modified {
-						Logins[I].Password = L["password"].str_or("")
+						Logins[I].Password = L["password"].str_or ""
 						Logins[I].Modified = M
-						Logins[I].Deleted = L["deleted"].bool_or(false)
+						Logins[I].Deleted = L["deleted"].bool_or false
 					}
 				}
 			}
@@ -132,7 +132,7 @@ object vault {
 			}
 		}
 		for N in Theirs["never"] {
-			str Site = N.str_or("")
+			str Site = N.str_or ""
 			if Site != "" && !never_for(Site) {
 				Never.add Site
 			}
