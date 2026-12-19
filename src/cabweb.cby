@@ -118,6 +118,8 @@ object browser : gtk.window {
 	list str ZoneWhat
 	list long ZoneIndex
 	long Hover
+	double HoverX      // where the place the mouse is over is (as it was drawn last)
+	double HoverY
 
 	void build {
 		set_title "Cabweb"
@@ -178,18 +180,26 @@ object browser : gtk.window {
 
 	// ---- tabs
 
-	void new_tab const str &Address {
-		web.session In = web.session{.Id = Session.Id}
+	// a view made a tab: Cabweb's handlers given to it
+	long adopt web.view Page {
 		tab T
-		T.Page = web.add_view_in self, In
+		T.Page = Page
 		Tabs.add T
 		long I = Tabs.length - 1
 		Tabs[I].Page.on_change changed
 		Tabs[I].Page.on_loaded loaded
-		Tabs[I].Page.on_open opened
+		Tabs[I].Page.on_new_view opened
+		Tabs[I].Page.on_close closed_itself
 		Tabs[I].Page.on_ask asked
 		Tabs[I].Page.on_message heard
 		Tabs[I].Page.add_script sign_in_script
+		return I
+	}
+
+	void new_tab const str &Address {
+		web.session In = web.session{.Id = Session.Id}
+		web.view Page = web.add_view_in self, In
+		long I = adopt Page
 		show_tab I
 		if Address != "" {
 			Tabs[Current].Page.go address_for(Address, Search)
@@ -311,11 +321,23 @@ object browser : gtk.window {
 		Bar.redraw
 	}
 
-	// a link that wants a tab of its own
+	// a page that opened another (a link to a new tab, a sign-in's pop-up):
+	// a tab of its own, still the opener's to talk to (a sign-in with Google
+	// answers the page that opened it, then closes itself)
 	void opened {
 		long I = calling
 		if I >= 0 {
-			new_tab Tabs[I].Page.wanted
+			web.view Page = Tabs[I].Page.opened_view
+			show_tab adopt(Page)
+		}
+	}
+
+	// a page that closed itself (a pop-up that's done): its tab closed,
+	// and back to the one that opened it
+	void closed_itself {
+		long I = calling
+		if I >= 0 {
+			close_tab I
 		}
 	}
 
@@ -740,8 +762,12 @@ object browser : gtk.window {
 
 	void moved {
 		long Z = zone_at((double)Bar.mouse_x, (double)Bar.mouse_y)
-		if Z != Hover {
+		double X = Z >= 0 ? ZoneX[Z] : -1.0
+		double Y = Z >= 0 ? ZoneY[Z] : -1.0
+		if X != HoverX || Y != HoverY {
 			Hover = Z
+			HoverX = X
+			HoverY = Y
 			Bar.redraw
 		}
 	}
@@ -924,11 +950,10 @@ object browser : gtk.window {
 		ZoneIndex.add N
 	}
 
+	// (the places are drawn again as the bar is: the one the mouse is over
+	// is known by where it was)
 	bool hovered double X, double Y const {
-		if Hover < 0 || Hover >= ZoneX.length {
-			return false
-		}
-		return ZoneX[Hover] == X && ZoneY[Hover] == Y
+		return Hover >= 0 && HoverX == X && HoverY == Y
 	}
 
 	void icon double X, double Y, const str &Path, const str &Color {
