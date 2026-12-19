@@ -29,7 +29,10 @@ pass=0; fail=0
 # one's): where Cabweb keeps its vault's key
 keyring=()
 if command -v gnome-keyring-daemon > /dev/null && command -v dbus-run-session > /dev/null; then
-	keyring=(env HOME="$HOMEDIR" dbus-run-session -- sh -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec "$@"' sh)
+	# (a copy of it: Arch's has file capabilities, which in a container it
+	# can't drop, and stops; a copy has none)
+	cp "$(command -v gnome-keyring-daemon)" "$TMP/gnome-keyring-daemon"
+	keyring=(env HOME="$HOMEDIR" GKD="$TMP/gnome-keyring-daemon" dbus-run-session -- sh -c 'echo -n test | "$GKD" --unlock --components=secrets > /dev/null; exec "$@"' sh)
 fi
 
 # cabweb run with a script: run NAME SCRIPT [ARGUMENTS...]
