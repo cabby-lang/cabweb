@@ -29,10 +29,11 @@ pass=0; fail=0
 # one's): where Cabweb keeps its vault's key
 keyring=()
 if command -v gnome-keyring-daemon > /dev/null && command -v dbus-run-session > /dev/null; then
-	# (a copy of it: Arch's has file capabilities, which in a container it
-	# can't drop, and stops; a copy has none)
-	cp "$(command -v gnome-keyring-daemon)" "$TMP/gnome-keyring-daemon"
-	keyring=(env HOME="$HOMEDIR" GKD="$TMP/gnome-keyring-daemon" dbus-run-session -- sh -c 'echo -n test | "$GKD" --unlock --components=secrets > /dev/null; exec "$@"' sh)
+	# (only if it starts here: in some containers, Arch's for one, it can't
+	# drop the capabilities it means to, and stops)
+	if echo -n test | HOME="$TMP" dbus-run-session -- gnome-keyring-daemon --unlock --components=secrets > /dev/null 2>&1; then
+		keyring=(env HOME="$HOMEDIR" dbus-run-session -- sh -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec "$@"' sh)
+	fi
 fi
 
 # cabweb run with a script: run NAME SCRIPT [ARGUMENTS...]
@@ -96,7 +97,7 @@ if [[ ${#keyring[@]} -gt 0 ]]; then
 	run fill "wait 3000; press 1 30 140; wait 1000" "$SITE/signin.html"
 	check "filled" "filled alice s3cret!" "$(sql "SELECT title FROM history WHERE address = '$SITE/signin.html'")"
 else
-	echo "(signing in skipped: no gnome-keyring to test with)"
+	echo "(signing in skipped: no gnome-keyring that starts here, to test with)"
 fi
 
 # Bookmark removed again (Ctrl+D on a bookmarked page)
