@@ -24,10 +24,10 @@ jobs:
         run: |
           if command -v pacman >/dev/null; then
             pacman -Syu --noconfirm --needed base-devel clang llvm git libffi pkgconf gtk4 webkitgtk-6.0 \
-              xorg-server-xvfb xorg-xauth python sqlite ttf-dejavu gnome-keyring libsecret dbus xdotool
+              xorg-server-xvfb xorg-xauth python sqlite ttf-dejavu gnome-keyring libsecret dbus xdotool xclip
           else
             apt-get update && apt-get install -y build-essential clang llvm pkg-config libffi-dev git \
-              libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth python3 libsqlite3-dev fonts-dejavu-core gnome-keyring libsecret-1-0 dbus xdotool
+              libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth python3 libsqlite3-dev fonts-dejavu-core gnome-keyring libsecret-1-0 dbus xdotool xclip
           fi
       - name: Build Cabby
         run: |

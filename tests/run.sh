@@ -4,9 +4,10 @@
 # shortcuts, presses on the bar), and what it keeps (its places.db) read
 # afterwards.
 #
-# Usage: tests/run.sh ./cabweb
+# Usage: tests/run.sh ./cabweb [./cabweb-sync]
 set -u
 CABWEB=$(realpath "${1:-./cabweb}")
+SYNCER=$(realpath "${2:-./cabweb-sync}" 2>/dev/null || true)
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TMP=$(mktemp -d)
 PORT=$((20000 + RANDOM % 20000))
@@ -27,28 +28,40 @@ pass=0; fail=0
 # a keyring of its own for each run (gnome-keyring, unlocked, in a D-Bus
 # session of its own, kept in the tests' home so each run finds the last
 # one's): where Cabweb keeps its vault's key
-keyring=()
+HAVE_KEYRING=0
 if command -v gnome-keyring-daemon > /dev/null && command -v dbus-run-session > /dev/null; then
 	# (only if it starts here: in some containers, Arch's for one, it can't
 	# drop the capabilities it means to, and stops)
 	if echo -n test | HOME="$TMP" dbus-run-session -- gnome-keyring-daemon --unlock --components=secrets > /dev/null 2>&1; then
-		keyring=(env HOME="$HOMEDIR" dbus-run-session -- sh -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec "$@"' sh)
+		HAVE_KEYRING=1
 	fi
 fi
 
-# cabweb run with a script: run NAME SCRIPT [ARGUMENTS...]; with CLICK
-# set ("X Y"), a real click there in the window after two seconds
-# (xdotool: a person's click, which WebKit lets open a pop-up, as a
-# script's can't)
-CLICK=""
+# a command run in the keyring of the home the tests are using now
+# (HOMEDIR: each home its own computer, as far as Cabweb knows)
+in_keyring() {
+	if [[ $HAVE_KEYRING == 1 ]]; then
+		env HOME="$HOMEDIR" dbus-run-session -- sh -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec "$@"' sh "$@"
+	else
+		"$@"
+	fi
+}
+
+# cabweb run with a script: run NAME SCRIPT [ARGUMENTS...]. With XDO set,
+# its xdotool commands run after XDO_WAIT seconds (3): a person's clicks
+# and typing ("xdotool mousemove 400 500 click 1; xdotool type hello"),
+# which a page takes as theirs, as it doesn't a script's (WebKit lets a
+# click open a pop-up)
+XDO=""
+XDO_WAIT=3
 run() {
 	local name=$1 script=$2
 	shift 2
 	local clicker=()
-	if [[ -n "$CLICK" ]]; then
-		clicker=(sh -c '"$@" & sleep 3; xdotool mousemove $CLICK click 1; wait' sh)
+	if [[ -n "$XDO" ]]; then
+		clicker=(sh -c 'w=$1; x=$2; shift 2; "$@" & sleep "$w"; eval "$x"; wait' sh "$XDO_WAIT" "$XDO")
 	fi
-	timeout 120 "${keyring[@]}" xvfb-run -a -s "-screen 0 1400x900x24" "${clicker[@]}" env CLICK="$CLICK" HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
+	in_keyring timeout 120 xvfb-run -a -s "-screen 0 1400x900x24" "${clicker[@]}" env HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
 		XDG_CONFIG_HOME="$HOMEDIR/.config" XDG_CACHE_HOME="$HOMEDIR/.cache" GSK_RENDERER=cairo GDK_DISABLE=gl \
 		GDK_DEBUG=gl-disable GTK_A11Y=none NO_AT_BRIDGE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
 		CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" \
@@ -98,7 +111,7 @@ check "refused" "refused" "$(sql "SELECT title FROM history WHERE address = '$SI
 # signing in: Cabweb asks whether to save the password ("Save" is the
 # first chip in the third card); then, on the form again, "Sign in as
 # alice" fills it in, and the page says so in its title
-if [[ ${#keyring[@]} -gt 0 ]]; then
+if [[ $HAVE_KEYRING == 1 ]]; then
 	run signin "wait 5000; press 1 30 140; wait 500" "$SITE/signin.html?auto"
 	check "vault kept" "yes" "$([[ -s $HOMEDIR/.local/share/cabweb/vault ]] && echo yes || echo no)"
 	check "vault locked" "no" "$(grep -c 's3cret' "$HOMEDIR/.local/share/cabweb/vault" > /dev/null && echo yes || echo no)"
@@ -112,7 +125,7 @@ fi
 # still linked to the page that opened it, which it answers before closing
 # itself; the page hears it
 if command -v xdotool > /dev/null; then
-	CLICK="400 500" run popup "wait 6000" "$SITE/opener.html"
+	XDO="xdotool mousemove 400 500 click 1" run popup "wait 6000" "$SITE/opener.html"
 	check "pop-up answered" "answered: signed in" "$(sql "SELECT title FROM history WHERE address = '$SITE/opener.html'")"
 	check "pop-up's tab" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/popup.html'")"
 else
@@ -121,7 +134,60 @@ fi
 
 # Bookmark removed again (Ctrl+D on a bookmarked page)
 run unbookmark "wait 3000; shortcut ctrl+d; wait 300" "$SITE/demo.html"
-check "unbookmarked" "0" "$(sql 'SELECT count(*) FROM bookmarks')"
+check "unbookmarked" "0" "$(sql 'SELECT count(*) FROM bookmarks WHERE deleted = 0')"
+
+# syncing: one server, two computers (two homes, each with a keyring of its
+# own). The first bookmarks a page and saves a password; the second, set up
+# with the same sync code, has them, and fills the sign-in form with the
+# first's password; the second removes the bookmark, and then the first
+# hasn't it either. The server keeps only what it can't read.
+if [[ $HAVE_KEYRING == 1 && -x "$SYNCER" ]] && command -v cabby > /dev/null; then
+	SYNC_DIR=$TMP/server
+	TOKEN=$("$SYNCER" new-account --folder "$SYNC_DIR" | sed -n 3p | tr -d ' ')
+	SYNC_PORT=$((PORT + 1))
+	"$SYNCER" serve --here --port "$SYNC_PORT" --folder "$SYNC_DIR" > "$TMP/server.out" 2>&1 &
+	SYNC_SERVER=$!
+	trap 'kill $SERVER $SYNC_SERVER 2>/dev/null; rm -rf "$TMP"' EXIT
+	sleep 0.5
+	printf 'use secrets\n\nint main {\n\tprintln secrets.make_key\n}\n' > "$TMP/key.cby"
+	KEY=$(cabby "$TMP/key.cby")
+	FIRST=$TMP/first
+	SECOND=$TMP/second
+	mkdir -p "$FIRST" "$SECOND"
+	for H in "$FIRST" "$SECOND"; do
+		HOMEDIR=$H in_keyring env XDG_CONFIG_HOME="$H/.config" cabby "$HERE/seed_sync.cby" "http://localhost:$SYNC_PORT" "$TOKEN" "$KEY" 2> /dev/null
+	done
+	HOMEDIR=$FIRST
+	run sync1 "wait 3000; shortcut ctrl+d; wait 6000" "$SITE/demo.html"
+	run sync2 "wait 5000; press 1 30 140; wait 4000" "$SITE/signin.html?auto"
+	HOMEDIR=$SECOND
+	run sync3 "wait 4000" "$SITE/two.html"
+	check "synced: bookmark" "$SITE/demo.html" "$(sql 'SELECT address FROM bookmarks WHERE deleted = 0')"
+	check "synced: history" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/demo.html'")"
+	run sync4 "wait 3000; press 1 30 140; wait 1500" "$SITE/signin.html"
+	check "synced: password" "filled alice s3cret!" "$(sql "SELECT title FROM history WHERE address = '$SITE/signin.html'")"
+	run sync5 "wait 3000; shortcut ctrl+d; wait 6000" "$SITE/demo.html"
+	HOMEDIR=$FIRST
+	run sync6 "wait 4000" "$SITE/two.html"
+	check "synced: removed" "0" "$(sql 'SELECT count(*) FROM bookmarks WHERE deleted = 0')"
+	check "server: sealed" "0" "$(cat "$SYNC_DIR"/accounts/*/*.json | grep -c -e demo.html -e s3cret -e alice)"
+
+	# a third computer, joined as a person does: the menu's Sync page, the
+	# first's sync code pasted in (typed, here), Join; it has the history
+	if command -v xdotool > /dev/null && command -v xclip > /dev/null; then
+		CODE="cabweb-sync:$(printf '{"s":"http://localhost:%s","t":"%s","k":"%s"}' "$SYNC_PORT" "$TOKEN" "$KEY" | base64 -w0)"
+		HOMEDIR=$TMP/third
+		mkdir -p "$HOMEDIR"
+		# (pasted, as a person would: xdotool's typing drops letters)
+		XDO="printf %s '$CODE' | xclip -selection clipboard; xdotool mousemove 300 680 click 1; sleep 0.3; xdotool key ctrl+v; sleep 0.3; xdotool mousemove 116 740 click 1" XDO_WAIT=5 \
+			run sync7 "wait 2500; press 1 1236 72; wait 300; press 1 540 140; wait 9000" "about:blank"
+		check "joined: settings" "http://localhost:$SYNC_PORT" "$(sed -n 's/^sync_server *= *//p; s/^sync_server *//p' "$HOMEDIR/.config/cabweb/settings" 2>/dev/null | head -1)"
+		check "joined: history" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/demo.html'")"
+	fi
+	HOMEDIR=$TMP/home
+else
+	echo "(syncing skipped: it needs a keyring, cabweb-sync and cabby)"
+fi
 
 echo "cabweb: $pass passed, $fail failed"
 [[ $fail -eq 0 ]]
