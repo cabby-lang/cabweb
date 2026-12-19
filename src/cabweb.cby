@@ -21,6 +21,10 @@
 //	Ctrl+H, Ctrl+J  the history, the downloads
 //	Ctrl+Shift+P    a private window
 //
+// Passwords are saved in a vault locked with a key from the desktop's
+// keyring (src/vault.cby), offered back only to the site they were saved
+// on, and filled in from the bar's third card ("Sign in as ...").
+//
 // A private window's pages keep nothing (no history, no cookies once it's
 // closed, nothing synced), and can go through a proxy of their own: Tor,
 // or a VPN's (WireGuard's wireproxy). The whole computer's VPN is turned
@@ -35,6 +39,9 @@ use settings
 use processes
 use local places
 use local address
+use local vault
+use local signin
+use json
 
 const double GAP = 10.0
 const double TABS_H = 48.0
@@ -69,7 +76,9 @@ const str MAUVE = "#cba6f7"       // a private window's accent
 object tab {
 	web.view Page
 	str Recorded       // the address last put in the history
-	str Own            // a page of Cabweb's own it shows: "start", "history", "bookmarks", "downloads" ("": a web page)
+	str Own            // a page of Cabweb's own it shows: "start", "history", "bookmarks", "downloads", "passwords" ("": a web page)
+	str FormSite       // the site whose sign-in form the page has ("": none)
+	bool Fresh         // and whether it's for a new password
 }
 
 object browser : gtk.window {
@@ -78,6 +87,10 @@ object browser : gtk.window {
 	str First          // the address to open with
 
 	places Places
+	vault Vault
+	str SaveSite       // a password the bar asks about saving: its site, user and password
+	str SaveUser
+	str SavePassword
 	web.session Session
 	list tab Tabs
 	long Current
@@ -121,6 +134,7 @@ object browser : gtk.window {
 			Session = web.usual_session
 		}
 		Places.open directories.save_folder("cabweb")
+		Vault.open directories.save_folder("cabweb")
 		Hover = -1
 		Picked = -1
 		Bar = add_canvas 0, (int)BAR_H
@@ -175,6 +189,7 @@ object browser : gtk.window {
 		Tabs[I].Page.on_open opened
 		Tabs[I].Page.on_ask asked
 		Tabs[I].Page.on_message heard
+		Tabs[I].Page.add_script sign_in_script
 		show_tab I
 		if Address != "" {
 			Tabs[Current].Page.go address_for(Address, Search)
@@ -248,6 +263,8 @@ object browser : gtk.window {
 			return "Bookmarks"
 		} else if Own == "downloads" {
 			return "Downloads"
+		} else if Own == "passwords" {
+			return "Passwords"
 		}
 		return "New tab"
 	}
@@ -328,10 +345,29 @@ object browser : gtk.window {
 	// "forget history"); a web page saying the same is not listened to
 	void heard {
 		long I = calling
-		if I < 0 || Tabs[I].Own == "" || Tabs[I].Page.address != "about:blank" {
+		if I < 0 {
 			return
 		}
 		str M = Tabs[I].Page.message
+		if M.starts_with "{" {
+			page_said I, M
+			return
+		}
+		if Tabs[I].Own == "" || Tabs[I].Page.address != "about:blank" {
+			return
+		}
+		if M.starts_with "copy " {
+			long N = M[5 to M.length - 1].to_long
+			if N >= 0 && N < Vault.Logins.length {
+				gtk.set_clipboard Vault.Logins[N].Password
+			}
+			return
+		} else if M.starts_with "forget " {
+			Vault.forget M[7 to M.length - 1].to_long
+			show_own "passwords"
+		} else if M == "import" {
+			ask_open_file import_chosen
+		}
 		if M.starts_with "remove " {
 			str Address = M[7 to M.length - 1]
 			Places.remove_bookmark Address
@@ -341,6 +377,113 @@ object browser : gtk.window {
 			show_own "history"
 		}
 		Bar.redraw
+	}
+
+	// what a page's sign-in script says (signin.cby): believed only for the
+	// site the tab shows
+	void page_said long I, const str &M {
+		if !json.can_read(M) {
+			return
+		}
+		json J = json.read M
+		str Site = J["origin"].str_or ""
+		if Site == "" || Site != origin_of(Tabs[I].Page.address) {
+			return
+		}
+		str Kind = J["kind"].str_or ""
+		if Kind == "page" {
+			Tabs[I].FormSite = J["form"].bool_or(false) ? Site.copy : ""
+			Tabs[I].Fresh = J["fresh"].bool_or false
+		} else if Kind == "save" {
+			str User = J["user"].str_or ""
+			str Password = J["password"].str_or ""
+			if Password == "" || Private || !Vault.Ready || Vault.never_for(Site) || Vault.has(Site, User, Password) {
+				return
+			}
+			SaveSite = Site.copy
+			SaveUser = User.copy
+			SavePassword = Password.copy
+			Row = "save"
+		}
+		Bar.redraw
+	}
+
+	// the sign-in form filled: the login N saved for its site, or (N -1) a
+	// new strong password in each password box
+	void fill long N {
+		str Site = Tabs[Current].FormSite.copy
+		json Args = json.list
+		if N < 0 {
+			Args.add ""
+			Args.add strong_password
+			Args.add true
+		} else {
+			list login L = Vault.for_site Site
+			if N >= L.length {
+				return
+			}
+			Args.add L[N].User.copy
+			Args.add L[N].Password.copy
+			Args.add false
+		}
+		str A = Args.text
+		Tabs[Current].Page.run_script "window.__cabwebFill && window.__cabwebFill.apply(null, " + A + ")"
+	}
+
+	void answer_save const str &How {
+		if How == "save" {
+			Vault.keep SaveSite, SaveUser, SavePassword
+		} else if How == "never" {
+			Vault.never_save SaveSite
+		}
+		SavePassword = ""
+		Row = ""
+		Bar.redraw
+	}
+
+	// passwords from another browser: Firefox's or Chrome's exported CSV
+	// (a "url", "username" and "password" column, in either order)
+	void import_chosen {
+		str Path = chosen_file
+		if Path == "" || !files.exists(Path) {
+			return
+		}
+		list list str Rows = csv_rows files.read(Path)
+		if Rows.length == 0 {
+			return
+		}
+		long UrlAt = -1
+		long UserAt = -1
+		long PasswordAt = -1
+		for I in Rows[0].length {
+			str H = Rows[0][I].lower
+			if H == "url" || H == "origin" {
+				UrlAt = I
+			} else if H == "username" {
+				UserAt = I
+			} else if H == "password" {
+				PasswordAt = I
+			}
+		}
+		if UrlAt < 0 || PasswordAt < 0 {
+			return
+		}
+		for R in 1 to Rows.length - 1 {
+			if Rows[R].length > UrlAt && Rows[R].length > PasswordAt {
+				str Site = origin_of Rows[R][UrlAt]
+				str User = UserAt >= 0 && Rows[R].length > UserAt ? Rows[R][UserAt].copy : ""
+				str Password = Rows[R][PasswordAt].copy
+				if Site != "" && Password != "" && !Vault.has(Site, User, Password) {
+					Vault.Logins.add login{.Site = Site, .User = User, .Password = Password}
+				}
+			}
+		}
+		Vault.save
+		for I in Tabs.length {
+			if Tabs[I].Own == "passwords" {
+				Tabs[I].Page.show_html own_page("passwords"), ""
+			}
+		}
 	}
 
 	void downloaded {
@@ -674,6 +817,14 @@ object browser : gtk.window {
 			proxy_choice N
 		} else if What == "open downloads" {
 			open_downloads
+		} else if What == "login" {
+			fill N
+		} else if What == "strong" {
+			fill -1
+		} else if What == "no form" {
+			Tabs[Current].FormSite = ""
+		} else if What == "save" || What == "not now" || What == "never" {
+			answer_save What
 		}
 		Bar.redraw
 	}
@@ -681,7 +832,7 @@ object browser : gtk.window {
 	// ---- the menu
 
 	list str menu_items const {
-		return {"New tab", "New private window", "History", "Bookmarks", "Downloads", "Find on the page", "Zoom out", "Zoom in", "Zoom as it is"}
+		return {"New tab", "New private window", "History", "Bookmarks", "Passwords", "Downloads", "Find on the page", "Zoom out", "Zoom in", "Zoom as it is"}
 	}
 
 	void menu_item long N {
@@ -695,14 +846,16 @@ object browser : gtk.window {
 		} else if N == 3 {
 			new_tab_own "bookmarks"
 		} else if N == 4 {
-			new_tab_own "downloads"
+			new_tab_own "passwords"
 		} else if N == 5 {
-			find_key
+			new_tab_own "downloads"
 		} else if N == 6 {
-			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom - 0.1
+			find_key
 		} else if N == 7 {
-			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom + 0.1
+			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom - 0.1
 		} else if N == 8 {
+			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom + 0.1
+		} else if N == 9 {
 			Tabs[Current].Page.set_zoom 1.0
 		}
 	}
@@ -1012,6 +1165,16 @@ object browser : gtk.window {
 			Bar.write X, ChipY + 8.0, Words
 			return
 		}
+		if Row == "save" && SavePassword != "" {
+			X += chip(X, ChipY, "Save", "", "save", 0, accent, "@on_accent") + 6.0
+			X += chip(X, ChipY, "Not now", "", "not now", 0, "@field", "@text") + 6.0
+			X += chip(X, ChipY, "Never for this site", "", "never", 0, "@field", "@text") + 12.0
+			str Who = SaveUser == "" ? "" : " for " + SaveUser
+			Bar.set_font "Sans Bold 13"
+			Bar.set_color "@text"
+			Bar.write X, ChipY + 8.0, "Save the password" + Who + " on " + shown_address(SaveSite) + "?"
+			return
+		}
 		if Editing == "address" && Suggested.length > 0 {
 			for I in Suggested.length {
 				str T = Suggested[I].Title == "" ? shown_address(Suggested[I].Address) : Suggested[I].Title
@@ -1090,6 +1253,22 @@ object browser : gtk.window {
 			}
 			return
 		}
+		// a sign-in form: the logins saved for its site, or a strong new password
+		str Form = Tabs[Current].FormSite.copy
+		if Row == "" && !Sharing && Form != "" && Vault.Ready {
+			list login L = Vault.for_site Form
+			if Tabs[Current].Fresh {
+				X += chip(X, ChipY, "Use a strong password", I_LOCK, "strong", 0, accent, "@on_accent") + 6.0
+			}
+			if L.length > 0 || Tabs[Current].Fresh {
+				for I in L.length {
+					str Who = L[I].User == "" ? "(no name)" : L[I].User
+					X += chip(X, ChipY, "Sign in as " + shortened(Who, 30), I_LOCK, "login", I, I == 0 && !Tabs[Current].Fresh ? accent : "@field", I == 0 && !Tabs[Current].Fresh ? "@on_accent" : "@text") + 6.0
+				}
+				button (double)Bar.width - 42.0, Y + 4.0, I_CLOSE, "no form", true
+				return
+			}
+		}
 		if Sharing {
 			X += chip(X, ChipY, "Sharing your screen", I_SCREEN, "", 0, "@danger", "@on_accent") + 6.0
 			X += chip(X, ChipY, "Stop sharing", "", "stop sharing", 0, "@field", "@text") + 12.0
@@ -1162,6 +1341,22 @@ object browser : gtk.window {
 				Body += card_html P
 			}
 			Body += "</div>"
+		} else if Own == "passwords" {
+			Body = "<h1>Passwords</h1>"
+			if !Vault.Ready {
+				Body += "<p class=sub style='white-space:normal'>" + html(Vault.Problem) + "</p>"
+			} else {
+				Body += "<p class=sub style='white-space:normal;max-width:640px'>Kept locked, with a key from your desktop's keyring. Each is only ever offered to the site it was saved on.</p>"
+				Body += "<p><button onclick=\"post('import')\">Import from Firefox or Chrome (their exported CSV file)</button></p>"
+				for I in Vault.Logins.length {
+					str Who = Vault.Logins[I].User == "" ? "(no name)" : Vault.Logins[I].User
+					Body += "<div class=row><div class=card>" + html(shown_address(Vault.Logins[I].Site)) + "<div class=sub>" + html(Who) + "</div></div>" +
+						"<button onclick=\"post('copy " + I.text + "')\">Copy the password</button><button onclick=\"post('forget " + I.text + "')\">Remove</button></div>"
+				}
+				if Vault.Logins.length == 0 {
+					Body += "<p class=sub>None saved yet: Cabweb asks as you sign in to a site.</p>"
+				}
+			}
 		} else if Own == "downloads" {
 			Body = "<h1>Downloads</h1><div class=cards>"
 			for K in web.downloads {

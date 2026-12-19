@@ -44,6 +44,21 @@ cabweb --private [ADDRESS]
 - **Pages asking for things** (the screen, the camera, where you are,
   notifications) are asked about in the bar's third card. Nothing is
   allowed without your yes.
+- **Saved passwords.** When you sign in to a site, Cabweb asks whether to
+  save the password ("Save", "Not now", "Never for this site"). The next
+  time that site's sign-in form shows, "Sign in as …" fills it in. On a
+  form for a new password, "Use a strong password" fills in a random
+  one, and Cabweb then asks to save it. A password is only ever offered
+  to the site (scheme, host and port) it was saved on.
+  - They're kept in one vault file, `~/.local/share/cabweb/vault`, locked
+    with a key (AES-256-GCM). The key is kept in your desktop's keyring
+    (GNOME Keyring or KeePassXC), which unlocks when you log in, so
+    there's nothing to type, and the file is no use copied off the
+    computer.
+  - The Passwords page (from the menu) lists them. You can copy a
+    password or remove one there, and import passwords exported from
+    Firefox or Chrome (their CSV file).
+  - Private windows fill passwords in, but never save them.
 - **Downloads** go to your Downloads folder. Ctrl+J shows them, and the
   bar shows how far along each one is.
 - **Zoom**, from the menu.
@@ -61,9 +76,7 @@ Programs page shows them:
 
 ## Coming next
 
-- **Saved passwords and filling in forms.** Passwords will be kept in a
-  vault file locked with a key (AES-256-GCM, Cabby's `use secrets`). The
-  key lives in the desktop's keyring, which unlocks when you log in.
+- **Filling in other forms**: addresses, names and the like.
 - **Syncing** bookmarks, history and settings with your own sync server,
   written in Cabby. Everything is encrypted before it leaves your
   computer, so the server never sees what it keeps.
