@@ -2,7 +2,9 @@
 CABBY ?= cabby
 PREFIX ?= /usr/local
 
-cabweb: src/*.cby
+# (built again when the sources change, or Cabby does: its libraries are
+# built into it)
+cabweb: src/*.cby $(shell command -v $(CABBY))
 	$(CABBY) -c src/cabweb.cby -o cabweb
 
 check:

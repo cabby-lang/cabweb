@@ -1,0 +1,10 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Opener</title></head><body>
+<!-- the whole page a link, so a click anywhere on it is the click a person
+     gives "Continue with Google" -->
+<a id="signin" target="signin" href="popup.html" style="position:fixed;inset:0">Sign in with a pop-up</a>
+<script>
+// the sign-in's pop-up answers this page
+window.addEventListener('message', e => { document.title = 'answered: ' + e.data; });
+</script>
+</body></html>

@@ -36,11 +36,19 @@ if command -v gnome-keyring-daemon > /dev/null && command -v dbus-run-session > 
 	fi
 fi
 
-# cabweb run with a script: run NAME SCRIPT [ARGUMENTS...]
+# cabweb run with a script: run NAME SCRIPT [ARGUMENTS...]; with CLICK
+# set ("X Y"), a real click there in the window after two seconds
+# (xdotool: a person's click, which WebKit lets open a pop-up, as a
+# script's can't)
+CLICK=""
 run() {
 	local name=$1 script=$2
 	shift 2
-	timeout 120 "${keyring[@]}" xvfb-run -a -s "-screen 0 1400x900x24" env HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
+	local clicker=()
+	if [[ -n "$CLICK" ]]; then
+		clicker=(sh -c '"$@" & sleep 3; xdotool mousemove $CLICK click 1; wait' sh)
+	fi
+	timeout 120 "${keyring[@]}" xvfb-run -a -s "-screen 0 1400x900x24" "${clicker[@]}" env CLICK="$CLICK" HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
 		XDG_CONFIG_HOME="$HOMEDIR/.config" XDG_CACHE_HOME="$HOMEDIR/.cache" GSK_RENDERER=cairo GDK_DISABLE=gl \
 		GDK_DEBUG=gl-disable GTK_A11Y=none NO_AT_BRIDGE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
 		CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" \
@@ -98,6 +106,17 @@ if [[ ${#keyring[@]} -gt 0 ]]; then
 	check "filled" "filled alice s3cret!" "$(sql "SELECT title FROM history WHERE address = '$SITE/signin.html'")"
 else
 	echo "(signing in skipped: no gnome-keyring that starts here, to test with)"
+fi
+
+# a sign-in's pop-up (as "Continue with Google" opens): a tab of its own,
+# still linked to the page that opened it, which it answers before closing
+# itself; the page hears it
+if command -v xdotool > /dev/null; then
+	CLICK="400 500" run popup "wait 6000" "$SITE/opener.html"
+	check "pop-up answered" "answered: signed in" "$(sql "SELECT title FROM history WHERE address = '$SITE/opener.html'")"
+	check "pop-up's tab" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/popup.html'")"
+else
+	echo "(the pop-up skipped: no xdotool to click with)"
 fi
 
 # Bookmark removed again (Ctrl+D on a bookmarked page)
