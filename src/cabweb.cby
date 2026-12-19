@@ -1004,12 +1004,12 @@ object browser : gtk.window {
 			str What = Tabs[Asker].Page.asked
 			str Who = Tabs[Asker].Page.asked_by
 			str Words = Who + (What == "screen" ? " wants to share your screen" : What == "location" ? " wants to know where you are" : What == "notifications" ? " wants to send you notifications" : What == "clipboard" ? " wants to read the clipboard" : " wants your " + What)
+			// (the answers first, where they're always found)
+			X += chip(X, ChipY, "Don't allow", "", "deny", 0, "@field", "@text") + 6.0
+			X += chip(X, ChipY, "Allow", "", "allow", 0, accent, "@on_accent") + 12.0
 			Bar.set_font "Sans Bold 13"
 			Bar.set_color "@text"
-			Bar.write X + 8.0, ChipY + 8.0, Words
-			X += Bar.text_width(Words) + 24.0
-			X += chip(X, ChipY, "Allow", "", "allow", 0, accent, "@on_accent") + 6.0
-			chip X, ChipY, "Don't allow", "", "deny", 0, "@field", "@text"
+			Bar.write X, ChipY + 8.0, Words
 			return
 		}
 		if Editing == "address" && Suggested.length > 0 {

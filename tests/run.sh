@@ -70,9 +70,9 @@ check "typed not an address" "0" "$(sql "SELECT count(*) FROM history WHERE addr
 run private "wait 3000" --private "$SITE/two.html"
 check "private: nothing kept" "0" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/two.html'")"
 
-# a page asking where you are: Cabweb asks you; "Don't allow" (its chip,
-# in the bar's third card), and the page hears no
-run asking "wait 3000; press 1 380 140; wait 1500" "$SITE/where.html"
+# a page asking where you are: Cabweb asks you; "Don't allow" (the first
+# chip in the bar's third card), and the page hears no
+run asking "wait 3000; press 1 30 140; wait 1500" "$SITE/where.html"
 check "refused" "refused" "$(sql "SELECT title FROM history WHERE address = '$SITE/where.html'")"
 
 # Bookmark removed again (Ctrl+D on a bookmarked page)
