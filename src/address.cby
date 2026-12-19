@@ -1,0 +1,153 @@
+// address.cby -- what's typed in the address bar made an address (or a
+// search), and the line it's typed on: a caret, a whole-line selection,
+// UTF-8 a character at a time.
+
+use networks
+
+// "github.com" is https://github.com, "file:///tmp/a.html" itself, and
+// "latin declensions" a search
+str address_for const str &Typed, const str &Search {
+	str T = Typed.trim
+	if T.contains("://") || T.starts_with("about:") || T.starts_with("file:") || T.starts_with("data:") {
+		return T
+	}
+	if T.starts_with "localhost" {
+		return "http://" + T
+	}
+	bool Spaces = T.contains " "
+	bool Dot = T.contains "."
+	if !Spaces && Dot && !T.ends_with(".") && !T.starts_with(".") {
+		return "https://" + T
+	}
+	return Search + networks.url_encode(T)
+}
+
+// an address as it's shown: without https:// and a lone / at its end
+str shown_address const str &Address {
+	str A = Address.copy
+	if A.starts_with "https://" {
+		A = A[8 to A.length - 1]
+	}
+	if A.ends_with("/") && A.length > 1 && A.find("/") == A.length - 1 {
+		A = A[0 to A.length - 2]
+	}
+	return A
+}
+
+// a line of text being typed
+object line_edit {
+	str Text
+	long Caret       // a byte position in Text
+	bool All         // all of it selected: what's typed replaces it
+
+	void start const str &With {
+		Text = With.copy
+		Caret = Text.length
+		All = true
+	}
+
+	void clear_selection {
+		if All {
+			Text = ""
+			Caret = 0
+			All = false
+		}
+	}
+
+	void type const str &What {
+		clear_selection
+		str Before = Caret > 0 ? Text[0 to Caret - 1] : ""
+		str After = Caret < Text.length ? Text[Caret to Text.length - 1] : ""
+		Text = Before + What + After
+		Caret += What.length
+	}
+
+	// (a UTF-8 character's continuation byte)
+	bool follows long I const {
+		int B = (int)Text[I] & 255
+		return B >= 128 && B < 192
+	}
+
+	void back_space {
+		if All {
+			clear_selection
+			return
+		}
+		if Caret == 0 {
+			return
+		}
+		long From = Caret - 1
+		while From > 0 && follows(From) {
+			From -= 1
+		}
+		str Before = From > 0 ? Text[0 to From - 1] : ""
+		str After = Caret < Text.length ? Text[Caret to Text.length - 1] : ""
+		Text = Before + After
+		Caret = From
+	}
+
+	void delete_ahead {
+		if All {
+			clear_selection
+			return
+		}
+		if Caret >= Text.length {
+			return
+		}
+		long To = Caret + 1
+		while To < Text.length && follows(To) {
+			To += 1
+		}
+		str Before = Caret > 0 ? Text[0 to Caret - 1] : ""
+		str After = To < Text.length ? Text[To to Text.length - 1] : ""
+		Text = Before + After
+	}
+
+	void left {
+		All = false
+		if Caret > 0 {
+			Caret -= 1
+			while Caret > 0 && follows(Caret) {
+				Caret -= 1
+			}
+		}
+	}
+
+	void right {
+		All = false
+		if Caret < Text.length {
+			Caret += 1
+			while Caret < Text.length && follows(Caret) {
+				Caret += 1
+			}
+		}
+	}
+
+	void home {
+		All = false
+		Caret = 0
+	}
+
+	void end {
+		All = false
+		Caret = Text.length
+	}
+
+	// what's before the caret (to place it)
+	str before const {
+		return Caret > 0 ? Text[0 to Caret - 1] : ""
+	}
+}
+
+// a title cut to Most bytes (and "…"), never in the middle of a character
+str shortened const str &T, long Most {
+	if T.length <= Most {
+		return T.copy
+	}
+	long End = Most
+	while End > 0 && ((int)T[End] & 255) >= 128 && ((int)T[End] & 255) < 192 {
+		End -= 1
+	}
+	str Cut = End > 0 ? T[0 to End - 1] : ""
+	return Cut + "…"
+}

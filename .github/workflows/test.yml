@@ -1,0 +1,42 @@
+# Cabweb built and tested, with Cabby built from its main branch (or its
+# branch of the same name), on Arch and Debian: its pages shown by WebKitGTK
+# in a virtual display.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["archlinux:latest", "debian:trixie"]
+    name: ${{ matrix.system }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.system }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what Cabby and Cabweb build with
+        run: |
+          if command -v pacman >/dev/null; then
+            pacman -Syu --noconfirm --needed base-devel clang llvm git libffi pkgconf gtk4 webkitgtk-6.0 \
+              xorg-server-xvfb xorg-xauth python sqlite ttf-dejavu
+          else
+            apt-get update && apt-get install -y build-essential clang llvm pkg-config libffi-dev git \
+              libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth python3 libsqlite3-dev fonts-dejavu-core
+          fi
+      - name: Build Cabby
+        run: |
+          git clone --depth 1 --branch "${GITHUB_HEAD_REF:-main}" https://github.com/cabby-lang/cabby /opt/cabby \
+            || git clone --depth 1 https://github.com/cabby-lang/cabby /opt/cabby
+          make -C /opt/cabby -j"$(nproc)" cabby lib/libcabbyrt.a lib/libcabbyprocesses.a lib/libcabbyprocesses.so \
+            lib/processes.link gtk web
+          echo /opt/cabby >> "$GITHUB_PATH"
+      - name: Check
+        run: make check
+      - name: Build and test
+        run: make test

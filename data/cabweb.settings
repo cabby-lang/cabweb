@@ -1,0 +1,8 @@
+// Cabweb's settings, as Cabsettings' Programs page shows them (use
+// settings): kept in ~/.config/cabweb/settings, which Cabweb reads as a
+// window opens
+name Cabweb
+icon web-browser
+search | text | https://duckduckgo.com/?q= | Searches go to (the address before the words)
+home | text | | The home page (none: Cabweb's start page)
+private_proxy | text | | Private windows' pages go through (socks5://127.0.0.1:9050: Tor)

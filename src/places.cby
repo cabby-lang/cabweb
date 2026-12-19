@@ -1,0 +1,93 @@
+// places.cby -- Cabweb's bookmarks and history, kept in a SQLite database
+// (~/.local/share/cabweb/places.db) as Firefox keeps its own. Neither is
+// secret, so neither is locked; a private window writes nothing to
+// either but the bookmarks it's asked to add.
+
+use databases
+use directories
+
+// a bookmark, or a page in the history
+struct place {
+	str Title
+	str Address
+}
+
+object places {
+	databases.database Db
+	bool Open
+
+	void open const str &Folder {
+		directories.make Folder
+		Db = databases.open Folder + "/places.db"
+		Db.run "CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY, title TEXT, address TEXT UNIQUE, folder TEXT DEFAULT '')"
+		Db.run "CREATE TABLE IF NOT EXISTS history (address TEXT PRIMARY KEY, title TEXT, visits INTEGER, last INTEGER)"
+		Open = true
+	}
+
+	// ---- bookmarks
+
+	list place bookmarks {
+		list place Out
+		for Row in Db.rows "SELECT title, address FROM bookmarks ORDER BY id" {
+			Out.add place{.Title = Row["title"].copy, .Address = Row["address"].copy}
+		}
+		return Out
+	}
+
+	bool is_bookmarked const str &Address {
+		return Db.value_with("SELECT count(*) FROM bookmarks WHERE address = ?", {Address.copy}) != "0"
+	}
+
+	void add_bookmark const str &Title, const str &Address {
+		Db.run_with "INSERT OR IGNORE INTO bookmarks (title, address) VALUES (?, ?)", {Title.copy, Address.copy}
+	}
+
+	void remove_bookmark const str &Address {
+		Db.run_with "DELETE FROM bookmarks WHERE address = ?", {Address.copy}
+	}
+
+	// ---- history
+
+	// a page visited (again): its visits counted, its title kept
+	void visited const str &Address, const str &Title {
+		Db.run_with "INSERT INTO history (address, title, visits, last) VALUES (?, ?, 1, strftime('%s','now')) ON CONFLICT(address) DO UPDATE SET visits = visits + 1, last = strftime('%s','now'), title = CASE WHEN excluded.title != '' THEN excluded.title ELSE title END", {Address.copy, Title.copy}
+	}
+
+	// its title, once it's come (a moment after the page)
+	void titled const str &Address, const str &Title {
+		Db.run_with "UPDATE history SET title = ? WHERE address = ? AND ? != ''", {Title.copy, Address.copy, Title.copy}
+	}
+
+	// the most recent first
+	list place history int Most {
+		list place Out
+		list str Values = {Most.text}
+		for Row in Db.rows_with "SELECT title, address FROM history ORDER BY last DESC LIMIT ?", Values {
+			Out.add place{.Title = Row["title"].copy, .Address = Row["address"].copy}
+		}
+		return Out
+	}
+
+	void forget_history {
+		Db.run "DELETE FROM history"
+	}
+
+	// ---- what's typed: bookmarks first, then the pages most visited
+	list place suggestions const str &Typed, int Most {
+		list place Out
+		if Typed.trim == "" {
+			return Out
+		}
+		str Like = "%" + Typed.trim + "%"
+		list str Values = {Like.copy, Like.copy, Most.text}
+		for Row in Db.rows_with "SELECT title, address FROM bookmarks WHERE address LIKE ? OR title LIKE ? LIMIT ?", Values {
+			Out.add place{.Title = Row["title"].copy, .Address = Row["address"].copy}
+		}
+		for Row in Db.rows_with "SELECT title, address FROM history WHERE (address LIKE ? OR title LIKE ?) AND address NOT IN (SELECT address FROM bookmarks) ORDER BY visits DESC, last DESC LIMIT ?", Values {
+			if Out.length < Most {
+				Out.add place{.Title = Row["title"].copy, .Address = Row["address"].copy}
+			}
+		}
+		return Out
+	}
+}

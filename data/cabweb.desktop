@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Cabweb
+GenericName=Web browser
+Comment=Browse the web
+Exec=cabweb %u
+Icon=web-browser
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=cabweb
+Actions=private;
+
+[Desktop Action private]
+Name=New private window
+Exec=cabweb --private
