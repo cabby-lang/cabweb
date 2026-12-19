@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Cabweb's tests: Cabweb in a virtual display, its pages served by a small
+# web server on this computer, driven by a script (CABBY_GUI_SCRIPT: keys,
+# shortcuts, presses on the bar), and what it keeps (its places.db) read
+# afterwards.
+#
+# Usage: tests/run.sh ./cabweb
+set -u
+CABWEB=$(realpath "${1:-./cabweb}")
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+TMP=$(mktemp -d)
+PORT=$((20000 + RANDOM % 20000))
+python3 -m http.server "$PORT" --bind 127.0.0.1 -d "$HERE/site" > /dev/null 2>&1 &
+SERVER=$!
+trap 'kill $SERVER 2>/dev/null; rm -rf "$TMP"' EXIT
+for i in $(seq 50); do
+	python3 -c "import socket; socket.create_connection(('127.0.0.1', $PORT))" 2> /dev/null && break
+	sleep 0.1
+done
+SITE=http://localhost:$PORT
+# (WebKit's sandbox for each page, bubblewrap, can't be made inside a
+# container, as CI's are: the tests' pages are their own, so it's off)
+HOMEDIR=$TMP/home
+mkdir -p "$HOMEDIR"
+pass=0; fail=0
+
+# cabweb run with a script: run NAME SCRIPT [ARGUMENTS...]
+run() {
+	local name=$1 script=$2
+	shift 2
+	timeout 120 xvfb-run -a -s "-screen 0 1400x900x24" env HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
+		XDG_CONFIG_HOME="$HOMEDIR/.config" XDG_CACHE_HOME="$HOMEDIR/.cache" GSK_RENDERER=cairo GDK_DISABLE=gl \
+		GDK_DEBUG=gl-disable GTK_A11Y=none NO_AT_BRIDGE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
+		CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" \
+		> "$TMP/$name.out" 2>&1
+}
+
+# what's in places.db: sql "SELECT ..."
+sql() {
+	python3 -c "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); print('|'.join(str(v) for r in db.execute(sys.argv[2]) for v in r))" \
+		"$HOMEDIR/.local/share/cabweb/places.db" "$1"
+}
+
+check() {
+	local name=$1 want=$2 got=$3
+	if [[ "$got" == "$want" ]]; then
+		pass=$((pass+1))
+	else
+		fail=$((fail+1))
+		echo "FAIL $name: wanted '$want', got '$got'"
+		grep -vE 'libEGL|DRI3|session bus|a11y|dbus|gl-disable|GDK_DEBUG|^\*\* |^$' "$TMP"/*.out 2>/dev/null | head -5 | sed 's/^/  | /'
+	fi
+}
+
+# a page, bookmarked (Ctrl+D): it's in the history with its title, and a bookmark
+run first "wait 3000; shortcut ctrl+d; wait 300" "$SITE/demo.html"
+check "history" "$SITE/demo.html|Ownership and borrowing · Cabby|1" "$(sql 'SELECT address, title, visits FROM history')"
+check "bookmark" "Ownership and borrowing · Cabby|$SITE/demo.html" "$(sql 'SELECT title, address FROM bookmarks')"
+
+# a new tab (Ctrl+T), part of the address typed, the suggestion chosen
+# (Down, Enter): the page again; then a link that wants its own tab
+run suggestion "wait 2000; shortcut ctrl+t; wait 500; key d; key e; key m; key o; wait 300; key down; key enter; wait 2500"
+check "visited again" "2" "$(sql "SELECT visits FROM history WHERE address = '$SITE/demo.html'")"
+
+# typed words are a search; an address without https:// is one
+run typed "wait 1500; key t; key w; key o; key .; key h; key t; key m; key l; key enter; wait 1500" "$SITE/demo.html"
+check "typed not an address" "0" "$(sql "SELECT count(*) FROM history WHERE address LIKE '%two.html%'")"
+
+# a private window keeps no history
+run private "wait 3000" --private "$SITE/two.html"
+check "private: nothing kept" "0" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/two.html'")"
+
+# a page asking where you are: Cabweb asks you; "Don't allow" (the first
+# chip in the bar's third card), and the page hears no
+run asking "wait 3000; press 1 30 140; wait 1500" "$SITE/where.html"
+check "refused" "refused" "$(sql "SELECT title FROM history WHERE address = '$SITE/where.html'")"
+
+# Bookmark removed again (Ctrl+D on a bookmarked page)
+run unbookmark "wait 3000; shortcut ctrl+d; wait 300" "$SITE/demo.html"
+check "unbookmarked" "0" "$(sql 'SELECT count(*) FROM bookmarks')"
+
+echo "cabweb: $pass passed, $fail failed"
+[[ $fail -eq 0 ]]

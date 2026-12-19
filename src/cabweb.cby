@@ -1,0 +1,1207 @@
+// cabweb.cby -- Cabweb: a web browser in Cabby, for Cabpatch (and any
+// Linux desktop). The pages are WebKit's (use web: WebKitGTK, as GNOME
+// Web's); everything round them is Cabweb's, drawn in Cabby's look: cards
+// with gaps between them, as cabbar's and CabRider's.
+//
+//	cabweb [ADDRESS]          a window (the address, or the start page)
+//	cabweb --private [ADDRESS] a private window: nothing kept once it's closed
+//
+// The bar is three cards: the tabs; going back and forth, the address,
+// how pages reach you and the menu; and a row that's the bookmarks, or
+// what's being found, the menu, the downloads, or what a page is asking.
+//
+// Keys:
+//	Ctrl+L          the address (type an address, or words to search for)
+//	Ctrl+T, Ctrl+W  a new tab; the tab closed
+//	Ctrl+Tab        the next tab (Shift: the last); Ctrl+1 … 9 that one
+//	Ctrl+R, F5      reload
+//	Alt+Left/Right  back, forward
+//	Ctrl+F          find on the page (Enter: the next; Escape: done)
+//	Ctrl+D          bookmarked (again: not)
+//	Ctrl+H, Ctrl+J  the history, the downloads
+//	Ctrl+Shift+P    a private window
+//
+// A private window's pages keep nothing (no history, no cookies once it's
+// closed, nothing synced), and can go through a proxy of their own: Tor,
+// or a VPN's (WireGuard's wireproxy). The whole computer's VPN is turned
+// on and off from the shield (use vpn: NetworkManager's).
+
+use gtk
+use web
+use vpn
+use files
+use directories
+use settings
+use processes
+use local places
+use local address
+
+const double GAP = 10.0
+const double TABS_H = 48.0
+const double NAV_H = 50.0
+const double ROW_H = 44.0
+const double BAR_H = 164.0       // the three cards, and the gaps between
+const int SUGGESTIONS = 6
+
+// the icons, drawn on a 24-pixel grid
+const str I_BACK = "M15 18l-6-6 6-6"
+const str I_FORWARD = "M9 18l6-6-6-6"
+const str I_RELOAD = "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"
+const str I_STOP = "M6 6l12 12M18 6L6 18"
+const str I_HOME = "M4 11l8-7 8 7v9h-5v-6H9v6H4z"
+const str I_STAR = "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"
+const str I_SHIELD = "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"
+const str I_MENU = "M4 7h16M4 12h16M4 17h16"
+const str I_DOWN = "M12 4v11M7 10l5 5 5-5M5 20h14"
+const str I_PLUS = "M12 5v14M5 12h14"
+const str I_CLOSE = "M7 7l10 10M17 7L7 17"
+const str I_LOCK = "M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3"
+const str I_MASK = "M3 12c3-5 15-5 18 0M6 12a3 3 0 1 0 6 0M12 12a3 3 0 1 0 6 0"
+const str I_SEARCH = "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5"
+const str I_FOLDER = "M3 7h6l2 2h10v10H3z"
+const str I_SCREEN = "M3 5h18v12H3zM8 21h8M12 17v4"
+const str I_UP = "M6 15l6-6 6 6"
+const str I_DOWN_ONE = "M6 9l6 6 6-6"
+
+const str MAUVE = "#cba6f7"       // a private window's accent
+
+// a tab: its page, and what Cabweb knows of it
+object tab {
+	web.view Page
+	str Recorded       // the address last put in the history
+	str Own            // a page of Cabweb's own it shows: "start", "history", "bookmarks", "downloads" ("": a web page)
+}
+
+object browser : gtk.window {
+	bool Private
+	str Myself         // how to start Cabweb again (a private window)
+	str First          // the address to open with
+
+	places Places
+	web.session Session
+	list tab Tabs
+	long Current
+	gtk.canvas Bar
+
+	// typing: "address", "find" or ""
+	str Editing
+	line_edit Edit
+	list place Suggested
+	long Picked
+	str Finding        // what's being found (it stays while the row's open)
+
+	// the third card: "" (the bookmarks), "find", "menu", "via", "downloads", "ask"
+	str Row
+	long Asker         // the tab whose page is asking
+
+	str Search
+	str HomePage
+
+	// where things are on the bar, as last drawn
+	list double ZoneX
+	list double ZoneY
+	list double ZoneW
+	list double ZoneH
+	list str ZoneWhat
+	list long ZoneIndex
+	long Hover
+
+	void build {
+		set_title "Cabweb"
+		set_margin 10
+		set_size 1280, 820
+		set_background "@background"
+		Search = settings.get "cabweb", "search", "https://duckduckgo.com/?q="
+		HomePage = settings.get "cabweb", "home", ""
+		web.set_storage "cabweb"
+		if Private {
+			Session = web.private_session
+			Session.set_proxy settings.get("cabweb", "private_proxy", "")
+		} else {
+			Session = web.usual_session
+		}
+		Places.open directories.save_folder("cabweb")
+		Hover = -1
+		Picked = -1
+		Bar = add_canvas 0, (int)BAR_H
+		Bar.on_draw draw_bar
+		Bar.on_click clicked
+		Bar.on_mouse_move moved
+		Bar.on_key keyed
+		Bar.set_description "Cabweb's tabs, address and buttons"
+		web.on_download downloaded
+		add_shortcut "ctrl+l", edit_address
+		add_shortcut "ctrl+t", new_tab_key
+		add_shortcut "ctrl+w", close_tab_key
+		add_shortcut "ctrl+tab", next_tab
+		add_shortcut "ctrl+shift+tab", last_tab
+		add_shortcut "ctrl+page_down", next_tab
+		add_shortcut "ctrl+page_up", last_tab
+		add_shortcut "ctrl+r", reload
+		add_shortcut "f5", reload
+		add_shortcut "alt+left", back
+		add_shortcut "alt+right", forward
+		add_shortcut "ctrl+f", find_key
+		add_shortcut "ctrl+d", bookmark_key
+		add_shortcut "ctrl+h", history_key
+		add_shortcut "ctrl+j", downloads_key
+		add_shortcut "ctrl+shift+p", private_window
+		add_shortcut "ctrl+1", tab_1
+		add_shortcut "ctrl+2", tab_2
+		add_shortcut "ctrl+3", tab_3
+		add_shortcut "ctrl+4", tab_4
+		add_shortcut "ctrl+5", tab_5
+		add_shortcut "ctrl+6", tab_6
+		add_shortcut "ctrl+7", tab_7
+		add_shortcut "ctrl+8", tab_8
+		add_shortcut "ctrl+9", tab_last
+		new_tab First.copy
+	}
+
+	str accent const {
+		return Private ? MAUVE.copy : "@accent"
+	}
+
+	// ---- tabs
+
+	void new_tab const str &Address {
+		web.session In = web.session{.Id = Session.Id}
+		tab T
+		T.Page = web.add_view_in self, In
+		Tabs.add T
+		long I = Tabs.length - 1
+		Tabs[I].Page.on_change changed
+		Tabs[I].Page.on_loaded loaded
+		Tabs[I].Page.on_open opened
+		Tabs[I].Page.on_ask asked
+		Tabs[I].Page.on_message heard
+		show_tab I
+		if Address != "" {
+			Tabs[Current].Page.go address_for(Address, Search)
+		} else if HomePage != "" {
+			Tabs[Current].Page.go address_for(HomePage, Search)
+		} else {
+			show_own "start"
+			edit_address
+		}
+	}
+
+	void show_tab long I {
+		if I < 0 || I >= Tabs.length {
+			return
+		}
+		Current = I
+		for J in Tabs.length {
+			Tabs[J].Page.set_visible J == I
+		}
+		if Row == "find" {
+			close_find
+		}
+		Editing = ""
+		Tabs[I].Page.focus
+		retitle
+		Bar.redraw
+	}
+
+	void close_tab long I {
+		if I < 0 || I >= Tabs.length {
+			return
+		}
+		if Tabs.length == 1 {
+			close
+			return
+		}
+		Tabs[I].Page.close
+		Tabs.remove_at I
+		if Asker == I && Row == "ask" {
+			Row = ""
+		}
+		long Next = Current
+		if I < Current || Current >= Tabs.length {
+			Next = Current - 1
+		}
+		show_tab Next < 0 ? 0 : Next
+	}
+
+	void retitle {
+		str T = Tabs.length > 0 ? page_title(Current) : ""
+		set_title (T == "" ? "Cabweb" : T + " — Cabweb") + (Private ? " (private)" : "")
+	}
+
+	// the tab's title as shown: the page's, its address, or Cabweb's own name for it
+	str page_title long I const {
+		if Tabs[I].Own != "" {
+			return own_title Tabs[I].Own
+		}
+		str T = Tabs[I].Page.title
+		if T != "" {
+			return T
+		}
+		str A = Tabs[I].Page.address
+		return A == "" || A == "about:blank" ? "New tab" : shown_address(A)
+	}
+
+	str own_title const str &Own const {
+		if Own == "history" {
+			return "History"
+		} else if Own == "bookmarks" {
+			return "Bookmarks"
+		} else if Own == "downloads" {
+			return "Downloads"
+		}
+		return "New tab"
+	}
+
+	// (the tab whose handler is running: -1 if none)
+	long calling const {
+		for I in Tabs.length {
+			if Tabs[I].Page.is_calling {
+				return I
+			}
+		}
+		return -1
+	}
+
+	// ---- what pages say
+
+	void changed {
+		long I = calling
+		if I >= 0 {
+			str A = Tabs[I].Page.address
+			if Tabs[I].Own != "" && A != "about:blank" {
+				Tabs[I].Own = ""
+			}
+			if !Private && A == Tabs[I].Recorded {
+				Places.titled A, Tabs[I].Page.title
+			}
+		}
+		if I == Current {
+			retitle
+		}
+		Bar.redraw
+	}
+
+	void loaded {
+		long I = calling
+		if I < 0 {
+			return
+		}
+		str A = Tabs[I].Page.address
+		if !Private && Tabs[I].Own == "" && A != "about:blank" && A != "" {
+			Places.visited A, Tabs[I].Page.title
+			Tabs[I].Recorded = A.copy
+		}
+		Bar.redraw
+	}
+
+	// a link that wants a tab of its own
+	void opened {
+		long I = calling
+		if I >= 0 {
+			new_tab Tabs[I].Page.wanted
+		}
+	}
+
+	// a page asking for the screen, the camera, where you are...
+	void asked {
+		long I = calling
+		if I < 0 {
+			return
+		}
+		Asker = I
+		Row = "ask"
+		if I != Current {
+			show_tab I
+		}
+		Bar.redraw
+	}
+
+	void answer bool Yes {
+		if Asker >= 0 && Asker < Tabs.length {
+			Tabs[Asker].Page.answer Yes
+		}
+		Row = ""
+		Bar.redraw
+	}
+
+	// what Cabweb's own pages ask of it ("open ADDRESS", "remove ADDRESS",
+	// "forget history"); a web page saying the same is not listened to
+	void heard {
+		long I = calling
+		if I < 0 || Tabs[I].Own == "" || Tabs[I].Page.address != "about:blank" {
+			return
+		}
+		str M = Tabs[I].Page.message
+		if M.starts_with "remove " {
+			str Address = M[7 to M.length - 1]
+			Places.remove_bookmark Address
+			show_own "bookmarks"
+		} else if M == "forget history" {
+			Places.forget_history
+			show_own "history"
+		}
+		Bar.redraw
+	}
+
+	void downloaded {
+		if Row == "" || Row == "downloads" {
+			Row = "downloads"
+		}
+		for I in Tabs.length {
+			if Tabs[I].Own == "downloads" {
+				Tabs[I].Page.show_html own_page("downloads"), ""
+			}
+		}
+		Bar.redraw
+	}
+
+	// ---- going places
+
+	void go_to const str &Typed {
+		Editing = ""
+		Row = ""
+		Tabs[Current].Own = ""
+		Tabs[Current].Page.go address_for(Typed, Search)
+		Tabs[Current].Page.focus
+		Bar.redraw
+	}
+
+	void back {
+		Tabs[Current].Page.back
+	}
+
+	void forward {
+		Tabs[Current].Page.forward
+	}
+
+	void reload {
+		if Tabs[Current].Own != "" {
+			show_own Tabs[Current].Own.copy
+		} else {
+			Tabs[Current].Page.reload
+		}
+	}
+
+	void go_home {
+		if HomePage != "" {
+			go_to HomePage.copy
+		} else {
+			show_own "start"
+		}
+	}
+
+	// ---- keys
+
+	void edit_address {
+		Editing = "address"
+		str A = Tabs[Current].Page.address
+		Edit.start Tabs[Current].Own != "" || A == "about:blank" ? "" : A
+		Suggested.clear
+		Picked = -1
+		if Row == "menu" || Row == "via" {
+			Row = ""
+		}
+		Bar.focus_part 0
+		Bar.redraw
+	}
+
+	void find_key {
+		Row = "find"
+		Editing = "find"
+		Edit.start Finding
+		Bar.focus_part 0
+		Bar.redraw
+	}
+
+	void close_find {
+		Tabs[Current].Page.find ""
+		Finding = ""
+		Row = ""
+		Editing = ""
+	}
+
+	void new_tab_key {
+		new_tab ""
+	}
+
+	void close_tab_key {
+		close_tab Current
+	}
+
+	void next_tab {
+		show_tab (Current + 1) % Tabs.length
+	}
+
+	void last_tab {
+		show_tab (Current + Tabs.length - 1) % Tabs.length
+	}
+
+	void tab_1 {
+		show_tab 0
+	}
+
+	void tab_2 {
+		show_tab 1
+	}
+
+	void tab_3 {
+		show_tab 2
+	}
+
+	void tab_4 {
+		show_tab 3
+	}
+
+	void tab_5 {
+		show_tab 4
+	}
+
+	void tab_6 {
+		show_tab 5
+	}
+
+	void tab_7 {
+		show_tab 6
+	}
+
+	void tab_8 {
+		show_tab 7
+	}
+
+	void tab_last {
+		show_tab Tabs.length - 1
+	}
+
+	void bookmark_key {
+		str A = Tabs[Current].Page.address
+		if Tabs[Current].Own != "" || A == "" || A == "about:blank" {
+			return
+		}
+		if Places.is_bookmarked A {
+			Places.remove_bookmark A
+		} else {
+			Places.add_bookmark page_title(Current), A
+		}
+		Bar.redraw
+	}
+
+	void history_key {
+		new_tab_own "history"
+	}
+
+	void downloads_key {
+		new_tab_own "downloads"
+	}
+
+	void new_tab_own const str &Own {
+		new_tab "about:blank"
+		show_own Own
+	}
+
+	// a private window: Cabweb again, started apart
+	void private_window {
+		process P
+		P.detach
+		P.start "exec '" + Myself.replace("'", "'\\''") + "' --private"
+	}
+
+	void keyed {
+		str K = Bar.key
+		if Editing == "" {
+			return
+		}
+		if gtk.ctrl_held {
+			if K == "a" {
+				Edit.All = true
+			} else if K == "c" || K == "x" {
+				gtk.set_clipboard Edit.Text
+				if K == "x" {
+					Edit.start ""
+					Edit.All = false
+				}
+			} else if K == "v" {
+				Edit.type gtk.clipboard.replace("\n", " ").trim
+			}
+			typed
+			return
+		}
+		if K == "enter" {
+			if Editing == "address" {
+				if Picked >= 0 && Picked < Suggested.length {
+					go_to Suggested[Picked].Address.copy
+				} else if Edit.Text.trim != "" {
+					go_to Edit.Text.copy
+				}
+				return
+			}
+			if gtk.shift_held {
+				Tabs[Current].Page.find_previous
+			} else {
+				Tabs[Current].Page.find_next
+			}
+			return
+		} else if K == "escape" {
+			if Editing == "find" {
+				close_find
+			}
+			Editing = ""
+			Suggested.clear
+			Tabs[Current].Page.focus
+		} else if K == "backspace" {
+			Edit.back_space
+			typed
+		} else if K == "delete" {
+			Edit.delete_ahead
+			typed
+		} else if K == "left" {
+			Edit.left
+		} else if K == "right" {
+			Edit.right
+		} else if K == "home" {
+			Edit.home
+		} else if K == "end" {
+			Edit.end
+		} else if K == "down" && Editing == "address" {
+			Picked = Picked + 1 < Suggested.length ? Picked + 1 : Picked
+		} else if K == "up" && Editing == "address" {
+			Picked = Picked >= 0 ? Picked - 1 : -1
+		} else if K.length == 1 || ((int)K[0] & 255) >= 128 {
+			Edit.type K
+			typed
+		}
+		Bar.redraw
+	}
+
+	// (what's typed has changed: suggestions, or what's found)
+	void typed {
+		if Editing == "address" {
+			Suggested = Places.suggestions Edit.Text, SUGGESTIONS
+			Picked = -1
+		} else if Editing == "find" {
+			Finding = Edit.Text.copy
+			Tabs[Current].Page.find Finding
+		}
+		Bar.redraw
+	}
+
+	// ---- the mouse
+
+	long zone_at double X, double Y const {
+		for I in ZoneX.length {
+			if X >= ZoneX[I] && X < ZoneX[I] + ZoneW[I] && Y >= ZoneY[I] && Y < ZoneY[I] + ZoneH[I] {
+				return I
+			}
+		}
+		return -1
+	}
+
+	void moved {
+		long Z = zone_at((double)Bar.mouse_x, (double)Bar.mouse_y)
+		if Z != Hover {
+			Hover = Z
+			Bar.redraw
+		}
+	}
+
+	void clicked {
+		long Z = zone_at((double)Bar.mouse_x, (double)Bar.mouse_y)
+		if Z < 0 {
+			return
+		}
+		str What = ZoneWhat[Z].copy
+		long N = ZoneIndex[Z]
+		if What != "address" && Editing == "address" {
+			Editing = ""
+		}
+		if What == "tab" {
+			show_tab N
+		} else if What == "close" {
+			close_tab N
+		} else if What == "new" {
+			new_tab ""
+		} else if What == "private" {
+			private_window
+		} else if What == "back" {
+			back
+		} else if What == "forward" {
+			forward
+		} else if What == "reload" {
+			reload
+		} else if What == "stop" {
+			Tabs[Current].Page.stop
+		} else if What == "home" {
+			go_home
+		} else if What == "address" {
+			edit_address
+		} else if What == "star" {
+			bookmark_key
+		} else if What == "via" {
+			Row = Row == "via" ? "" : "via"
+		} else if What == "downloads" {
+			Row = Row == "downloads" ? "" : "downloads"
+		} else if What == "menu" {
+			Row = Row == "menu" ? "" : "menu"
+		} else if What == "bookmark" {
+			list place B = Places.bookmarks
+			if N < B.length {
+				go_to B[N].Address
+			}
+		} else if What == "suggestion" {
+			if N < Suggested.length {
+				go_to Suggested[N].Address.copy
+			}
+		} else if What == "allow" {
+			answer true
+		} else if What == "deny" {
+			answer false
+		} else if What == "stop sharing" {
+			for I in Tabs.length {
+				Tabs[I].Page.stop_sharing
+			}
+		} else if What == "find next" {
+			Tabs[Current].Page.find_next
+		} else if What == "find last" {
+			Tabs[Current].Page.find_previous
+		} else if What == "find close" {
+			close_find
+		} else if What == "find" {
+			find_key
+		} else if What == "item" {
+			menu_item N
+		} else if What == "vpn" {
+			vpn_choice N
+		} else if What == "proxy" {
+			proxy_choice N
+		} else if What == "open downloads" {
+			open_downloads
+		}
+		Bar.redraw
+	}
+
+	// ---- the menu
+
+	list str menu_items const {
+		return {"New tab", "New private window", "History", "Bookmarks", "Downloads", "Find on the page", "Zoom out", "Zoom in", "Zoom as it is"}
+	}
+
+	void menu_item long N {
+		Row = ""
+		if N == 0 {
+			new_tab ""
+		} else if N == 1 {
+			private_window
+		} else if N == 2 {
+			new_tab_own "history"
+		} else if N == 3 {
+			new_tab_own "bookmarks"
+		} else if N == 4 {
+			new_tab_own "downloads"
+		} else if N == 5 {
+			find_key
+		} else if N == 6 {
+			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom - 0.1
+		} else if N == 7 {
+			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom + 0.1
+		} else if N == 8 {
+			Tabs[Current].Page.set_zoom 1.0
+		}
+	}
+
+	// ---- how pages reach you: the computer's VPNs, and a private window's proxy
+
+	void vpn_choice long N {
+		list vpn.connection All = vpn.connections
+		if N >= All.length {
+			return
+		}
+		if All[N].On {
+			vpn.turn_off All[N].Id
+		} else {
+			vpn.turn_on All[N].Id
+		}
+	}
+
+	list str proxies const {
+		list str Out = {""}
+		str Own = settings.get "cabweb", "private_proxy", ""
+		if Own != "" {
+			Out.add Own.copy
+		}
+		if Own != "socks5://127.0.0.1:9050" {
+			Out.add "socks5://127.0.0.1:9050"
+		}
+		return Out
+	}
+
+	str proxy_name const str &Proxy const {
+		if Proxy == "" {
+			return "Direct"
+		} else if Proxy == "socks5://127.0.0.1:9050" {
+			return "Tor"
+		}
+		return "This window's VPN"
+	}
+
+	str ProxyNow
+
+	void proxy_choice long N {
+		list str P = proxies
+		if N < P.length {
+			ProxyNow = P[N].copy
+			Session.set_proxy ProxyNow
+			Tabs[Current].Page.reload
+		}
+	}
+
+	void open_downloads {
+		process P
+		P.detach
+		str Folder = directories.home + "/Downloads"
+		P.start "exec xdg-open '" + Folder.replace("'", "'\\''") + "'"
+	}
+
+	// ---- drawing the bar
+
+	void zone double X, double Y, double W, double H, const str &What, long N {
+		ZoneX.add X
+		ZoneY.add Y
+		ZoneW.add W
+		ZoneH.add H
+		ZoneWhat.add What.copy
+		ZoneIndex.add N
+	}
+
+	bool hovered double X, double Y const {
+		if Hover < 0 || Hover >= ZoneX.length {
+			return false
+		}
+		return ZoneX[Hover] == X && ZoneY[Hover] == Y
+	}
+
+	void icon double X, double Y, const str &Path, const str &Color {
+		Bar.set_color Color
+		Bar.set_line_width 2.0
+		Bar.path X, Y, 1.0, Path
+	}
+
+	// a square button with an icon; grayed out when it can't be used
+	void button double X, double Y, const str &Path, const str &What, bool Usable {
+		if Usable && hovered(X, Y) {
+			Bar.set_color "@border"
+			Bar.fill_round_rectangle X, Y, 36.0, 36.0, gtk.look.Radius
+		}
+		icon X + 6.0, Y + 6.0, Path, Usable ? "@text" : "@faint"
+		if Usable {
+			zone X, Y, 36.0, 36.0, What, 0
+		}
+	}
+
+	// a rounded chip with text (and an icon): its width
+	double chip double X, double Y, const str &Text, const str &Path, const str &What, long N, const str &Fill, const str &Ink {
+		Bar.set_font "Sans 13"
+		double W = Bar.text_width(Text) + 24.0 + (Path != "" ? 24.0 : 0.0)
+		Bar.set_color hovered(X, Y) && Fill == "@field" ? "@border" : Fill
+		Bar.fill_round_rectangle X, Y, W, 32.0, gtk.look.Radius
+		double TextX = X + 12.0
+		if Path != "" {
+			Bar.set_color Ink
+			Bar.set_line_width 2.0
+			Bar.path X + 8.0, Y + 6.0, 0.8333, Path
+			TextX += 22.0
+		}
+		Bar.set_color Ink
+		Bar.write TextX, Y + 8.0, Text
+		zone X, Y, W, 32.0, What, N
+		return W
+	}
+
+	void card double Y, double H {
+		Bar.set_color "@card"
+		Bar.fill_round_rectangle 0.0, Y, (double)Bar.width, H, gtk.look.CardRadius
+	}
+
+	void draw_bar {
+		ZoneX.clear
+		ZoneY.clear
+		ZoneW.clear
+		ZoneH.clear
+		ZoneWhat.clear
+		ZoneIndex.clear
+		Bar.fill_with "transparent"
+		draw_tabs
+		draw_nav
+		draw_row
+	}
+
+	void draw_tabs {
+		double W = (double)Bar.width
+		card 0.0, TABS_H
+		double Right = W - 6.0
+		// a private window says so; a usual one offers one
+		Bar.set_font "Sans 13"
+		str Label = Private ? "Private" : "Private window"
+		double PrivateW = Bar.text_width(Label) + 48.0
+		Right -= PrivateW
+		chip Right, 8.0, Label, I_MASK, Private ? "" : "private", 0, Private ? MAUVE : "@field", Private ? "@on_accent" : "@text"
+		Right -= 6.0
+		double Room = Right - 6.0 - 42.0
+		double TabW = Room / (double)Tabs.length
+		TabW = TabW > 220.0 ? 220.0 : TabW
+		double X = 6.0
+		for I in Tabs.length {
+			bool On = I == Current
+			Bar.set_color On ? accent : (hovered(X, 6.0) ? "@border" : "@field")
+			Bar.fill_round_rectangle X, 6.0, TabW - 6.0, 36.0, gtk.look.Radius
+			zone X, 6.0, TabW - 34.0, 36.0, "tab", I
+			str Ink = On ? "@on_accent" : "@text"
+			// what it's doing: loading, sharing the screen, playing sound
+			if Tabs[I].Page.sharing_screen || Tabs[I].Page.using_camera || Tabs[I].Page.using_microphone {
+				Bar.set_color "@danger"
+				Bar.fill_circle X + 16.0, 24.0, 6.0
+			} else if Tabs[I].Page.loading {
+				Bar.set_color Ink
+				Bar.set_line_width 2.0
+				Bar.arc X + 16.0, 24.0, 6.0, 0.0, 6.2832 * Tabs[I].Page.progress
+			} else {
+				Bar.set_color On ? "@on_accent/40" : "@subtext/50"
+				Bar.fill_round_rectangle X + 10.0, 18.0, 12.0, 12.0, 3.0
+			}
+			Bar.set_font On ? "Sans Bold 13" : "Sans 13"
+			Bar.set_color Ink
+			Bar.clip X + 30.0, 6.0, TabW - 66.0, 36.0
+			Bar.write X + 30.0, 15.0, page_title(I)
+			Bar.unclip
+			double CloseX = X + TabW - 32.0
+			if hovered CloseX, 12.0 {
+				Bar.set_color On ? "@on_accent/30" : "@border"
+				Bar.fill_round_rectangle CloseX, 12.0, 24.0, 24.0, 6.0
+			}
+			Bar.set_color On ? "@on_accent" : "@subtext"
+			Bar.set_line_width 1.8
+			Bar.path CloseX + 4.0, 16.0, 0.6667, I_CLOSE
+			zone CloseX, 12.0, 24.0, 24.0, "close", I
+			X += TabW
+		}
+		button X, 6.0, I_PLUS, "new", true
+	}
+
+	void draw_nav {
+		double W = (double)Bar.width
+		double Y = TABS_H + GAP
+		card Y, NAV_H
+		bool CanBack = Tabs[Current].Page.can_go_back
+		bool CanForward = Tabs[Current].Page.can_go_forward
+		bool Loading = Tabs[Current].Page.loading
+		bool Secure = Tabs[Current].Page.is_secure
+		double Zoom = Tabs[Current].Page.zoom
+		button 6.0, Y + 7.0, I_BACK, "back", CanBack
+		button 46.0, Y + 7.0, I_FORWARD, "forward", CanForward
+		if Loading {
+			button 86.0, Y + 7.0, I_STOP, "stop", true
+		} else {
+			button 86.0, Y + 7.0, I_RELOAD, "reload", true
+		}
+		button 126.0, Y + 7.0, I_HOME, "home", true
+		// on the right: how pages reach you, the downloads, the menu
+		double Right = W - 6.0 - 36.0
+		button Right, Y + 7.0, I_MENU, "menu", true
+		Right -= 40.0
+		button Right, Y + 7.0, I_DOWN, "downloads", true
+		if web.downloads > 0 && !web.download_done(web.downloads - 1) && !web.download_failed(web.downloads - 1) {
+			Bar.set_color accent
+			Bar.fill_rectangle Right + 6.0, Y + 39.0, 24.0 * web.download_progress(web.downloads - 1), 3.0
+		}
+		str Via = via_name
+		Bar.set_font "Sans 13"
+		double ViaW = Bar.text_width(Via) + 48.0
+		Right -= ViaW + 6.0
+		bool Through = Via != "Direct"
+		chip Right, Y + 9.0, Via, I_SHIELD, "via", 0, Through ? "@good" : "@field", Through ? "@on_accent" : "@subtext"
+		// the address
+		double FieldX = 172.0
+		double FieldW = Right - 8.0 - FieldX
+		bool Typing = Editing == "address"
+		Bar.set_color "@field"
+		Bar.fill_round_rectangle FieldX, Y + 6.0, FieldW, 38.0, gtk.look.Radius
+		Bar.set_color Typing ? accent : "@border"
+		Bar.set_line_width 2.0
+		Bar.round_rectangle FieldX + 1.0, Y + 7.0, FieldW - 2.0, 36.0, gtk.look.Radius
+		zone FieldX, Y + 6.0, FieldW - 40.0, 38.0, "address", 0
+		str A = Tabs[Current].Page.address
+		bool Web = Tabs[Current].Own == "" && A != "about:blank" && A != ""
+		double TextX = FieldX + 14.0
+		if !Typing && Web {
+			Bar.set_line_width 2.0
+			Bar.set_color Secure ? "@good" : "@subtext"
+			Bar.path FieldX + 10.0, Y + 16.0, 0.75, Secure ? I_LOCK : I_SEARCH
+			TextX = FieldX + 34.0
+		}
+		Bar.set_font "Monospace 13"
+		Bar.clip TextX, Y + 6.0, FieldW - (TextX - FieldX) - 44.0, 38.0
+		if Typing {
+			if Edit.All && Edit.Text != "" {
+				Bar.set_color accent + (Private ? "" : "/40")
+				Bar.fill_rectangle TextX - 2.0, Y + 14.0, Bar.text_width(Edit.Text) + 4.0, 22.0
+			}
+			Bar.set_color "@text"
+			Bar.write TextX, Y + 16.0, Edit.Text
+			if Edit.Text == "" {
+				Bar.set_color "@faint"
+				Bar.write TextX, Y + 16.0, "Search, or type an address"
+			}
+			double CaretX = TextX + Bar.text_width(Edit.before)
+			Bar.set_color accent
+			Bar.fill_rectangle CaretX, Y + 14.0, 2.0, 22.0
+		} else if Web {
+			Bar.set_color "@text"
+			Bar.write TextX, Y + 16.0, shown_address(A)
+		} else {
+			Bar.set_color "@faint"
+			Bar.write TextX, Y + 16.0, "Search, or type an address"
+		}
+		Bar.unclip
+		if Zoom < 0.99 || Zoom > 1.01 {
+			Bar.set_font "Sans 12"
+			str Z = ((int)(Zoom * 100.0 + 0.5)).text + "%"
+			Bar.set_color "@subtext"
+			Bar.write FieldX + FieldW - 44.0 - Bar.text_width(Z), Y + 17.0, Z
+		}
+		if Web {
+			bool Marked = Places.is_bookmarked A
+			double StarX = FieldX + FieldW - 38.0
+			Bar.set_line_width 2.0
+			if Marked {
+				Bar.set_color "@warm"
+				Bar.fill_path StarX + 6.0, Y + 13.0, 1.0, I_STAR
+			}
+			Bar.set_color Marked ? "@warm" : "@subtext"
+			Bar.path StarX + 6.0, Y + 13.0, 1.0, I_STAR
+			zone StarX, Y + 7.0, 36.0, 36.0, "star", 0
+		}
+	}
+
+	str via_name const {
+		if Private && ProxyNow != "" {
+			return proxy_name ProxyNow
+		}
+		str On = vpn.on_now
+		return On == "" ? "Direct" : On
+	}
+
+	// the third card: what's needed now
+	void draw_row {
+		double Y = TABS_H + GAP + NAV_H + GAP
+		card Y, ROW_H
+		double X = 6.0
+		double ChipY = Y + 6.0
+		bool Sharing
+		for I in Tabs.length {
+			if Tabs[I].Page.sharing_screen {
+				Sharing = true
+			}
+		}
+		if Row == "ask" && Asker < Tabs.length {
+			str What = Tabs[Asker].Page.asked
+			str Who = Tabs[Asker].Page.asked_by
+			str Words = Who + (What == "screen" ? " wants to share your screen" : What == "location" ? " wants to know where you are" : What == "notifications" ? " wants to send you notifications" : What == "clipboard" ? " wants to read the clipboard" : " wants your " + What)
+			// (the answers first, where they're always found)
+			X += chip(X, ChipY, "Don't allow", "", "deny", 0, "@field", "@text") + 6.0
+			X += chip(X, ChipY, "Allow", "", "allow", 0, accent, "@on_accent") + 12.0
+			Bar.set_font "Sans Bold 13"
+			Bar.set_color "@text"
+			Bar.write X, ChipY + 8.0, Words
+			return
+		}
+		if Editing == "address" && Suggested.length > 0 {
+			for I in Suggested.length {
+				str T = Suggested[I].Title == "" ? shown_address(Suggested[I].Address) : Suggested[I].Title
+				T = shortened T, 40
+				if X > (double)Bar.width - 120.0 {
+					break
+				}
+				X += chip(X, ChipY, T, I_SEARCH, "suggestion", I, I == Picked ? accent : "@field", I == Picked ? "@on_accent" : "@text") + 6.0
+			}
+			return
+		}
+		if Row == "find" {
+			double FieldW = 320.0
+			Bar.set_color "@field"
+			Bar.fill_round_rectangle X, ChipY, FieldW, 32.0, gtk.look.Radius
+			Bar.set_color Editing == "find" ? accent : "@border"
+			Bar.set_line_width 2.0
+			Bar.round_rectangle X + 1.0, ChipY + 1.0, FieldW - 2.0, 30.0, gtk.look.Radius
+			zone X, ChipY, FieldW, 32.0, "find", 0
+			Bar.set_color "@subtext"
+			Bar.path X + 8.0, ChipY + 6.0, 0.8333, I_SEARCH
+			Bar.set_font "Sans 13"
+			Bar.set_color "@text"
+			Bar.clip X + 32.0, ChipY, FieldW - 40.0, 32.0
+			Bar.write X + 32.0, ChipY + 8.0, Finding
+			if Editing == "find" {
+				Bar.set_color accent
+				Bar.fill_rectangle X + 32.0 + Bar.text_width(Edit.before), ChipY + 6.0, 2.0, 20.0
+			}
+			Bar.unclip
+			X += FieldW + 12.0
+			int Found = Tabs[Current].Page.found
+			str Count = Finding == "" ? "" : Found == 0 ? "Not on this page" : Found == 1 ? "Once on this page" : Found.text + " times on this page"
+			Bar.set_color Found == 0 && Finding != "" ? "@danger" : "@subtext"
+			Bar.write X, ChipY + 8.0, Count
+			X += Bar.text_width(Count) + 16.0
+			button X, Y + 4.0, I_UP, "find last", Found > 0
+			button X + 40.0, Y + 4.0, I_DOWN_ONE, "find next", Found > 0
+			button (double)Bar.width - 42.0, Y + 4.0, I_CLOSE, "find close", true
+			return
+		}
+		if Row == "menu" {
+			list str Items = menu_items
+			for I in Items.length {
+				X += chip(X, ChipY, Items[I], "", "item", I, "@field", "@text") + 6.0
+			}
+			return
+		}
+		if Row == "via" {
+			Bar.set_font "Sans 13"
+			Bar.set_color "@subtext"
+			if Private {
+				Bar.write X + 6.0, ChipY + 8.0, "This window:"
+				X += Bar.text_width("This window:") + 18.0
+				list str P = proxies
+				for I in P.length {
+					bool On = P[I] == ProxyNow
+					X += chip(X, ChipY, proxy_name(P[I]), "", "proxy", I, On ? accent : "@field", On ? "@on_accent" : "@text") + 6.0
+				}
+				X += 12.0
+			}
+			if !vpn.can_use {
+				Bar.set_color "@subtext"
+				Bar.write X + 6.0, ChipY + 8.0, "The computer's VPNs are NetworkManager's, which isn't running"
+				return
+			}
+			list vpn.connection All = vpn.connections
+			Bar.set_color "@subtext"
+			Bar.write X + 6.0, ChipY + 8.0, "The whole computer:"
+			X += Bar.text_width("The whole computer:") + 18.0
+			if All.length == 0 {
+				Bar.write X, ChipY + 8.0, "no VPNs yet (Cabsettings adds one from your provider's file)"
+			}
+			for I in All.length {
+				X += chip(X, ChipY, All[I].Name + " (" + All[I].Kind + ")", I_SHIELD, "vpn", I, All[I].On ? "@good" : "@field", All[I].On ? "@on_accent" : "@text") + 6.0
+			}
+			return
+		}
+		if Sharing {
+			X += chip(X, ChipY, "Sharing your screen", I_SCREEN, "", 0, "@danger", "@on_accent") + 6.0
+			X += chip(X, ChipY, "Stop sharing", "", "stop sharing", 0, "@field", "@text") + 12.0
+		}
+		if Row == "downloads" && web.downloads > 0 {
+			int Most = web.downloads > 4 ? 4 : web.downloads
+			for K in Most {
+				int I = web.downloads - 1 - K
+				str State = web.download_failed(I) ? " (failed)" : web.download_done(I) ? "" : " " + ((int)(web.download_progress(I) * 100.0)).text + "%"
+				X += chip(X, ChipY, web.download_name(I) + State, I_DOWN, "open downloads", 0, "@field", web.download_failed(I) ? "@danger" : "@text") + 6.0
+			}
+			chip X, ChipY, "Downloads folder", I_FOLDER, "open downloads", 0, "@field", "@subtext"
+			return
+		}
+		// the bookmarks
+		list place B = Places.bookmarks
+		if B.length == 0 {
+			Bar.set_font "Sans 13"
+			Bar.set_color "@faint"
+			Bar.write X + 8.0, ChipY + 8.0, "Bookmarks go here: the star in the address, or Ctrl+D"
+			return
+		}
+		for I in B.length {
+			str T = B[I].Title == "" ? shown_address(B[I].Address) : B[I].Title
+			T = shortened T, 28
+			if X > (double)Bar.width - 160.0 {
+				break
+			}
+			X += chip(X, ChipY, T, I_STAR, "bookmark", I, "@field", "@text") + 6.0
+		}
+	}
+
+	// ---- Cabweb's own pages: the start page, the history, the bookmarks, the downloads
+
+	void show_own const str &Own {
+		Tabs[Current].Own = Own.copy
+		Tabs[Current].Page.show_html own_page(Own), ""
+		retitle
+		Bar.redraw
+	}
+
+	str own_page const str &Own {
+		gui_look L = gtk.look
+		str Css = "body{background:" + L.Background + ";color:" + L.Text + ";font:15px sans-serif;margin:0;padding:40px clamp(20px,6vw,90px)}" +
+			"h1{font-size:30px;margin:0 0 24px}a{color:" + L.Text + ";text-decoration:none}" +
+			".cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}" +
+			".card{display:block;background:" + L.Card + ";border-radius:" + L.Radius.text + "px;padding:16px}.card:hover{background:" + L.Border + "}" +
+			".sub{color:" + L.Subtext + ";font-size:13px;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+			"button{background:" + L.Card + ";color:" + L.Text + ";border:0;border-radius:" + L.Radius.text + "px;padding:10px 16px;font:inherit;cursor:pointer}button:hover{background:" + L.Border + "}" +
+			".row{display:flex;align-items:center;gap:10px;margin-bottom:10px}.row .card{flex:1}"
+		str Body
+		if Own == "start" {
+			Body = "<h1>" + (Private ? "A private window" : "Cabweb") + "</h1>"
+			if Private {
+				Body += "<p class=sub style='white-space:normal;font-size:15px;max-width:620px'>Nothing from this window is kept: no history, no cookies or sign-ins once it's closed, nothing synced. Your bookmarks and downloads still are.</p>"
+			}
+			Body += "<div class=cards>"
+			for P in Places.bookmarks {
+				Body += card_html P
+			}
+			Body += "</div>"
+		} else if Own == "bookmarks" {
+			Body = "<h1>Bookmarks</h1>"
+			for P in Places.bookmarks {
+				Body += "<div class=row>" + card_html(P) + "<button onclick=\"post('remove " + html(P.Address) + "')\">Remove</button></div>"
+			}
+		} else if Own == "history" {
+			Body = "<h1>History</h1><p><button onclick=\"post('forget history')\">Forget the history</button></p><div class=cards>"
+			for P in Places.history 300 {
+				Body += card_html P
+			}
+			Body += "</div>"
+		} else if Own == "downloads" {
+			Body = "<h1>Downloads</h1><div class=cards>"
+			for K in web.downloads {
+				int I = web.downloads - 1 - K
+				str State = web.download_failed(I) ? "Failed" : web.download_done(I) ? web.download_path(I) : ((int)(web.download_progress(I) * 100.0)).text + "%"
+				Body += "<div class=card>" + html(web.download_name(I)) + "<div class=sub>" + html(State) + "</div></div>"
+			}
+			if web.downloads == 0 {
+				Body += "<p class=sub>Nothing's been downloaded since Cabweb started.</p>"
+			}
+			Body += "</div>"
+		}
+		return "<!doctype html><html><head><meta charset=utf-8><title>" + own_title(Own) + "</title><style>" + Css + "</style>" +
+			"<script>function post(m){window.webkit.messageHandlers.cabby.postMessage(m)}</script></head><body>" + Body + "</body></html>"
+	}
+
+	str card_html const place &P {
+		str T = P.Title == "" ? shown_address(P.Address) : P.Title
+		return "<a class=card href=\"" + html(P.Address) + "\">" + html(T) + "<div class=sub>" + html(shown_address(P.Address)) + "</div></a>"
+	}
+}
+
+// text made safe in HTML
+str html const str &Text {
+	return Text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace "'", "&#39;"
+}
+
+int main int Argc, str Argv[] {
+	browser B
+	B.Myself = Argc > 0 ? Argv[0].copy : "cabweb"
+	for I in 1 to Argc - 1 {
+		if Argv[I] == "--private" {
+			B.Private = true
+		} else if Argv[I] == "--help" || Argv[I] == "-h" {
+			println "cabweb [--private] [ADDRESS]: a web browser, in Cabby."
+			return 0
+		} else {
+			B.First = Argv[I].copy
+		}
+	}
+	B.run
+	return 0
+}
