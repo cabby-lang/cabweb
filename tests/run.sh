@@ -24,11 +24,19 @@ HOMEDIR=$TMP/home
 mkdir -p "$HOMEDIR"
 pass=0; fail=0
 
+# a keyring of its own for each run (gnome-keyring, unlocked, in a D-Bus
+# session of its own, kept in the tests' home so each run finds the last
+# one's): where Cabweb keeps its vault's key
+keyring=()
+if command -v gnome-keyring-daemon > /dev/null && command -v dbus-run-session > /dev/null; then
+	keyring=(env HOME="$HOMEDIR" dbus-run-session -- sh -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec "$@"' sh)
+fi
+
 # cabweb run with a script: run NAME SCRIPT [ARGUMENTS...]
 run() {
 	local name=$1 script=$2
 	shift 2
-	timeout 120 xvfb-run -a -s "-screen 0 1400x900x24" env HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
+	timeout 120 "${keyring[@]}" xvfb-run -a -s "-screen 0 1400x900x24" env HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
 		XDG_CONFIG_HOME="$HOMEDIR/.config" XDG_CACHE_HOME="$HOMEDIR/.cache" GSK_RENDERER=cairo GDK_DISABLE=gl \
 		GDK_DEBUG=gl-disable GTK_A11Y=none NO_AT_BRIDGE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
 		CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" \
@@ -74,6 +82,19 @@ check "private: nothing kept" "0" "$(sql "SELECT count(*) FROM history WHERE add
 # chip in the bar's third card), and the page hears no
 run asking "wait 3000; press 1 30 140; wait 1500" "$SITE/where.html"
 check "refused" "refused" "$(sql "SELECT title FROM history WHERE address = '$SITE/where.html'")"
+
+# signing in: Cabweb asks whether to save the password ("Save" is the
+# first chip in the third card); then, on the form again, "Sign in as
+# alice" fills it in, and the page says so in its title
+if [[ ${#keyring[@]} -gt 0 ]]; then
+	run signin "wait 5000; press 1 30 140; wait 500" "$SITE/signin.html?auto"
+	check "vault kept" "yes" "$([[ -s $HOMEDIR/.local/share/cabweb/vault ]] && echo yes || echo no)"
+	check "vault locked" "no" "$(grep -c 's3cret' "$HOMEDIR/.local/share/cabweb/vault" > /dev/null && echo yes || echo no)"
+	run fill "wait 3000; press 1 30 140; wait 1000" "$SITE/signin.html"
+	check "filled" "filled alice s3cret!" "$(sql "SELECT title FROM history WHERE address = '$SITE/signin.html'")"
+else
+	echo "(signing in skipped: no gnome-keyring to test with)"
+fi
 
 # Bookmark removed again (Ctrl+D on a bookmarked page)
 run unbookmark "wait 3000; shortcut ctrl+d; wait 300" "$SITE/demo.html"

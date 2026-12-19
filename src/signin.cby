@@ -1,0 +1,56 @@
+// signin.cby -- the script Cabweb puts in every page (its main frame
+// alone), to find sign-in forms and what's typed into them.
+//
+// It tells Cabweb, as each page loads and as it changes:
+//	{"kind": "page", "form": true, "fresh": false, "origin": "https://..."}
+// (whether there's a password box, and whether it's for a new password:
+// two of them, or one marked new-password), and as a form is sent:
+//	{"kind": "save", "user": "...", "password": "...", "origin": "https://..."}
+// Cabweb believes it only when its origin is the address the tab shows,
+// so a page can only ever be given, or give, its own site's passwords.
+// Cabweb fills a form by calling window.__cabwebFill(user, password, all).
+
+str sign_in_script {
+	return "(function(){" +
+		"if (window.top !== window || window.__cabweb) return;" +
+		"window.__cabweb = true;" +
+		"var post = function(m){ m.origin = location.origin; window.webkit.messageHandlers.cabby.postMessage(JSON.stringify(m)); };" +
+		"var shown = function(e){ var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };" +
+		"var passwords = function(){ return Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), shown); };" +
+		"var userFor = function(p){ var all = Array.prototype.slice.call((p.form || document).querySelectorAll('input'));" +
+		"  for (var i = all.indexOf(p) - 1; i >= 0; i--) { var t = (all[i].getAttribute('type') || 'text').toLowerCase();" +
+		"    if ((t == 'text' || t == 'email' || t == 'tel') && shown(all[i])) return all[i]; }" +
+		"  return null; };" +
+		"var last = '';" +
+		"var look = function(){ var p = passwords();" +
+		"  var fresh = p.length >= 2 || p.some(function(x){ return x.autocomplete == 'new-password'; });" +
+		"  var now = JSON.stringify([p.length > 0, fresh]);" +
+		"  if (now != last) { last = now; post({kind: 'page', form: p.length > 0, fresh: fresh}); } };" +
+		"var timer = 0;" +
+		"var soon = function(){ clearTimeout(timer); timer = setTimeout(look, 300); };" +
+		"var sent = '';" +
+		"var grab = function(scope){" +
+		"  var p = Array.prototype.filter.call((scope || document).querySelectorAll('input[type=password]'), function(x){ return x.value; })[0];" +
+		"  if (!p) return;" +
+		"  var u = userFor(p);" +
+		"  var one = JSON.stringify([u ? u.value : '', p.value]);" +
+		"  if (one == sent) return;" +
+		"  sent = one;" +
+		"  post({kind: 'save', user: u ? u.value : '', password: p.value}); };" +
+		"document.addEventListener('submit', function(e){ grab(e.target); }, true);" +
+		"document.addEventListener('click', function(e){ var b = e.target.closest && e.target.closest('button, input[type=submit]');" +
+		"  if (b) grab(b.form || b.closest('form') || document); }, true);" +
+		"document.addEventListener('keydown', function(e){ if (e.key == 'Enter' && e.target.type == 'password') grab(e.target.form || document); }, true);" +
+		"new MutationObserver(soon).observe(document.documentElement, {childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'style', 'class', 'hidden']});" +
+		"look();" +
+		"window.__cabwebFill = function(user, password, all){" +
+		"  var put = function(el, v){ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);" +
+		"    el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); };" +
+		"  var p = passwords();" +
+		"  if (!p.length) return;" +
+		"  if (all) { p.forEach(function(x){ put(x, password); }); return; }" +
+		"  var u = userFor(p[0]);" +
+		"  if (u && user) put(u, user);" +
+		"  put(p[0], password); };" +
+		"})();"
+}

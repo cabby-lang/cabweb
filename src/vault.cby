@@ -1,0 +1,211 @@
+// vault.cby -- Cabweb's saved passwords: one file
+// (~/.local/share/cabweb/vault), locked with a key (AES-256-GCM: Cabby's
+// secrets), the key kept in the desktop's keyring, which unlocks as you
+// log in. Copied off the computer, the file is no use to anyone.
+//
+// Inside, once unlocked, it's JSON:
+//	{"logins": [{"site": "https://example.com", "user": "...", "password": "...", "added": "2026-12-20"}],
+//	 "never": ["https://..."]}
+// A login's site is its origin (scheme, host and port), so a password is
+// only ever offered back to the site it was saved on.
+
+use secrets
+use files
+use json
+
+struct login {
+	str Site
+	str User
+	str Password
+}
+
+object vault {
+	str Path
+	str Key
+	bool Ready          // unlocked, and saving works
+	str Problem         // why not, when it isn't
+	list login Logins
+	list str Never      // sites you said never to save for
+
+	void open const str &Folder {
+		Path = Folder + "/vault"
+		if !secrets.can_use_keyring {
+			Problem = "Saving passwords needs the desktop's keyring (GNOME Keyring or KeePassXC), and there's none running"
+			return
+		}
+		Key = secrets.from_keyring "cabweb", "vault key"
+		if !files.exists(Path) {
+			if Key == "" {
+				Key = secrets.make_key
+				if !secrets.keep_in_keyring("cabweb", "vault key", Key) {
+					Problem = "The keyring wouldn't keep the vault's key: " + secrets.keyring_problem
+					Key = ""
+					return
+				}
+			}
+			Ready = true
+			return
+		}
+		if Key == "" {
+			// (never a new key over a vault that's there: that would lose it)
+			Problem = "The vault's key isn't in this keyring (is the keyring unlocked?)"
+			return
+		}
+		str Locked = files.read Path
+		if !secrets.can_unlock_with_key(Locked, Key) {
+			Problem = "The vault couldn't be unlocked with the keyring's key"
+			return
+		}
+		json J = json.read secrets.unlock_with_key(Locked, Key)
+		for L in J["logins"] {
+			Logins.add login{.Site = L["site"].str_or(""), .User = L["user"].str_or(""), .Password = L["password"].str_or("")}
+		}
+		for N in J["never"] {
+			Never.add N.str_or("")
+		}
+		Ready = true
+	}
+
+	// written again, locked: a new file first, then put in place, so a
+	// computer stopping halfway never leaves half a vault
+	void save {
+		if !Ready {
+			return
+		}
+		json J = json.lookup
+		json All = json.list
+		for L in Logins {
+			json One = json.lookup
+			One["site"] = L.Site.copy
+			One["user"] = L.User.copy
+			One["password"] = L.Password.copy
+			All.add One
+		}
+		J["logins"] = All
+		json Nevers = json.list
+		for N in Never {
+			Nevers.add N.copy
+		}
+		J["never"] = Nevers
+		files.write Path + ".new", secrets.lock_with_key(J.text, Key)
+		files.rename Path + ".new", Path
+	}
+
+	// the logins saved for a site
+	list login for_site const str &Site const {
+		list login Out
+		for L in Logins {
+			if L.Site == Site {
+				Out.add login{.Site = L.Site.copy, .User = L.User.copy, .Password = L.Password.copy}
+			}
+		}
+		return Out
+	}
+
+	// whether it's saved as it is (nothing to ask)
+	bool has const str &Site, const str &User, const str &Password const {
+		for L in Logins {
+			if L.Site == Site && L.User == User && L.Password == Password {
+				return true
+			}
+		}
+		return false
+	}
+
+	bool never_for const str &Site const {
+		for N in Never {
+			if N == Site {
+				return true
+			}
+		}
+		return false
+	}
+
+	// saved: a new login, or a new password for one that's there
+	void keep const str &Site, const str &User, const str &Password {
+		for I in Logins.length {
+			if Logins[I].Site == Site && Logins[I].User == User {
+				Logins[I].Password = Password.copy
+				save
+				return
+			}
+		}
+		Logins.add login{.Site = Site.copy, .User = User.copy, .Password = Password.copy}
+		save
+	}
+
+	void forget long I {
+		if I >= 0 && I < Logins.length {
+			Logins.remove_at I
+			save
+		}
+	}
+
+	void never_save const str &Site {
+		Never.add Site.copy
+		save
+	}
+}
+
+// the origin of an address: "https://github.com/cabby-lang" is "https://github.com"
+str origin_of const str &Address {
+	long Scheme = Address.find "://"
+	if Scheme < 0 {
+		return ""
+	}
+	str Rest = Address[Scheme + 3 to Address.length - 1]
+	long Slash = Rest.find "/"
+	str Host = Slash < 0 ? Rest.copy : (Slash == 0 ? "" : Rest[0 to Slash - 1])
+	str Front = Address[0 to Scheme + 2]
+	return Front + Host
+}
+
+// a strong new password: 20 random letters, digits and marks
+str strong_password {
+	str K = secrets.make_key
+	str P = K[0 to 17]
+	return P.replace("+", "-").replace("/", "_") + "!7"
+}
+
+// a CSV file's rows (Firefox's and Chrome's exported passwords): quoted
+// fields, commas and newlines in quotes, "" for a quote
+list list str csv_rows const str &Text {
+	list list str Rows
+	list str Row
+	str Field
+	bool Quoted
+	long I = 0
+	while I < Text.length {
+		char C = Text[I]
+		if Quoted {
+			if C == '"' {
+				if I + 1 < Text.length && Text[I + 1] == '"' {
+					Field += '"'
+					I += 1
+				} else {
+					Quoted = false
+				}
+			} else {
+				Field += C
+			}
+		} else if C == '"' {
+			Quoted = true
+		} else if C == ',' {
+			Row.add Field.copy
+			Field = ""
+		} else if C == '\n' {
+			Row.add Field.copy
+			Field = ""
+			Rows.add Row.copy
+			Row.clear
+		} else if C != '\r' {
+			Field += C
+		}
+		I += 1
+	}
+	if Field != "" || Row.length > 0 {
+		Row.add Field.copy
+		Rows.add Row.copy
+	}
+	return Rows
+}

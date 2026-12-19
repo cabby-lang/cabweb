@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in</title></head>
+<body style="font:16px sans-serif;padding:40px">
+<form id="f" action="welcome.html" method="get">
+<label>Name <input id="user" type="text" name="user"></label>
+<label>Password <input id="password" type="password" name="password"></label>
+<button type="submit">Sign in</button>
+</form>
+<script>
+// with ?auto, it fills itself in and signs in, as a person would
+if (location.search == '?auto') {
+	setTimeout(() => {
+		document.getElementById('user').value = 'alice';
+		document.getElementById('password').value = 's3cret!';
+		document.getElementById('f').requestSubmit();
+	}, 1200);
+}
+// filled in by Cabweb: it says so in its title
+document.getElementById('password').addEventListener('input', () => {
+	document.title = 'filled ' + document.getElementById('user').value + ' ' + document.getElementById('password').value;
+});
+</script>
+</body></html>
