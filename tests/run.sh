@@ -18,6 +18,8 @@ for i in $(seq 50); do
 	sleep 0.1
 done
 SITE=http://localhost:$PORT
+# (WebKit's sandbox for each page, bubblewrap, can't be made inside a
+# container, as CI's are: the tests' pages are their own, so it's off)
 HOMEDIR=$TMP/home
 mkdir -p "$HOMEDIR"
 pass=0; fail=0
@@ -28,7 +30,8 @@ run() {
 	shift 2
 	timeout 120 xvfb-run -a -s "-screen 0 1400x900x24" env HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
 		XDG_CONFIG_HOME="$HOMEDIR/.config" XDG_CACHE_HOME="$HOMEDIR/.cache" GSK_RENDERER=cairo GDK_DISABLE=gl \
-		GDK_DEBUG=gl-disable GTK_A11Y=none NO_AT_BRIDGE=1 CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" \
+		GDK_DEBUG=gl-disable GTK_A11Y=none NO_AT_BRIDGE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
+		CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" \
 		> "$TMP/$name.out" 2>&1
 }
 
