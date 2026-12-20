@@ -14,7 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         system: ["archlinux:latest", "debian:trixie"]
-    name: ${{ matrix.system }}
+        windows: [gtk]
+        include:
+          # gui windows, their pages drawn by WPE WebKit (which Debian 13's
+          # is too old for)
+          - system: "archlinux:latest"
+            windows: gui
+    name: ${{ matrix.system }}, ${{ matrix.windows }} windows
     runs-on: ubuntu-24.04
     container: ${{ matrix.system }}
     timeout-minutes: 30
@@ -24,7 +30,8 @@ jobs:
         run: |
           if command -v pacman >/dev/null; then
             pacman -Syu --noconfirm --needed base-devel clang llvm git libffi pkgconf gtk4 webkitgtk-6.0 \
-              xorg-server-xvfb xorg-xauth python sqlite ttf-dejavu gnome-keyring libsecret dbus xdotool xclip
+              xorg-server-xvfb xorg-xauth python sqlite ttf-dejavu gnome-keyring libsecret dbus xdotool xclip \
+              sdl3 sdl3_ttf wpewebkit mesa
           else
             apt-get update && apt-get install -y build-essential clang llvm pkg-config libffi-dev git \
               libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth python3 libsqlite3-dev fonts-dejavu-core gnome-keyring libsecret-1-0 dbus xdotool xclip
@@ -34,9 +41,9 @@ jobs:
           git clone --depth 1 --branch "${GITHUB_HEAD_REF:-main}" https://github.com/cabby-lang/cabby /opt/cabby \
             || git clone --depth 1 https://github.com/cabby-lang/cabby /opt/cabby
           make -C /opt/cabby -j"$(nproc)" cabby lib/libcabbyrt.a lib/libcabbyprocesses.a lib/libcabbyprocesses.so \
-            lib/processes.link gtk web
+            lib/processes.link ${{ matrix.windows }} web
           echo /opt/cabby >> "$GITHUB_PATH"
       - name: Check
-        run: make check
+        run: make check WINDOWS=${{ matrix.windows }}
       - name: Build and test
-        run: make test
+        run: make test WINDOWS=${{ matrix.windows }}

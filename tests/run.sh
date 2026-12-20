@@ -24,6 +24,19 @@ SITE=http://localhost:$PORT
 HOMEDIR=$TMP/home
 mkdir -p "$HOMEDIR"
 pass=0; fail=0
+# (gtk windows, or gui's with `make WINDOWS=gui test`: drawn off screen
+# under a script, so xdotool can't click in them, and what needs it is
+# skipped)
+WINDOWS=${CABWEB_WINDOWS:-gtk}
+CLICKS=0
+if command -v xdotool > /dev/null && [[ $WINDOWS == gtk ]]; then
+	CLICKS=1
+fi
+# (WPE's pages drawn by the processor: there's no graphics card)
+gui_env=()
+if [[ $WINDOWS == gui ]]; then
+	gui_env=(LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_SKIA_ENABLE_CPU_RENDERING=1)
+fi
 
 # a keyring of its own for each run (gnome-keyring, unlocked, in a D-Bus
 # session of its own, kept in the tests' home so each run finds the last
@@ -64,7 +77,7 @@ run() {
 	in_keyring timeout 120 xvfb-run -a -s "-screen 0 1400x900x24" "${clicker[@]}" env HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
 		XDG_CONFIG_HOME="$HOMEDIR/.config" XDG_CACHE_HOME="$HOMEDIR/.cache" GSK_RENDERER=cairo GDK_DISABLE=gl \
 		GDK_DEBUG=gl-disable GTK_A11Y=none NO_AT_BRIDGE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
-		CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" \
+		"${gui_env[@]}" CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" \
 		> "$TMP/$name.out" 2>&1
 }
 
@@ -124,12 +137,12 @@ fi
 # a sign-in's pop-up (as "Continue with Google" opens): a tab of its own,
 # still linked to the page that opened it, which it answers before closing
 # itself; the page hears it
-if command -v xdotool > /dev/null; then
+if [[ $CLICKS == 1 ]]; then
 	XDO="xdotool mousemove 400 500 click 1" run popup "wait 6000" "$SITE/opener.html"
 	check "pop-up answered" "answered: signed in" "$(sql "SELECT title FROM history WHERE address = '$SITE/opener.html'")"
 	check "pop-up's tab" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/popup.html'")"
 else
-	echo "(the pop-up skipped: no xdotool to click with)"
+	echo "(the pop-up skipped: no xdotool to click with, or gui windows)"
 fi
 
 # Bookmark removed again (Ctrl+D on a bookmarked page)
@@ -174,7 +187,7 @@ if [[ $HAVE_KEYRING == 1 && -x "$SYNCER" ]] && command -v cabby > /dev/null; the
 
 	# a third computer, joined as a person does: the menu's Sync page, the
 	# first's sync code pasted in (typed, here), Join; it has the history
-	if command -v xdotool > /dev/null && command -v xclip > /dev/null; then
+	if [[ $CLICKS == 1 ]] && command -v xclip > /dev/null; then
 		CODE="cabweb-sync:$(printf '{"s":"http://localhost:%s","t":"%s","k":"%s"}' "$SYNC_PORT" "$TOKEN" "$KEY" | base64 -w0)"
 		HOMEDIR=$TMP/third
 		mkdir -p "$HOMEDIR"
@@ -189,5 +202,5 @@ else
 	echo "(syncing skipped: it needs a keyring, cabweb-sync and cabby)"
 fi
 
-echo "cabweb: $pass passed, $fail failed"
+echo "cabweb ($WINDOWS windows): $pass passed, $fail failed"
 [[ $fail -eq 0 ]]
