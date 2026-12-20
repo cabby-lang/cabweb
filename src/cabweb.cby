@@ -48,6 +48,7 @@ use local signin
 use local sync
 use time
 use json
+use secrets
 
 const double GAP = 10.0
 const double TABS_H = 48.0
@@ -96,6 +97,10 @@ object browser : gtk.window {
 	vault Vault
 	syncer Sync
 	bool ShowCode      // the Sync page showing the sync code
+	moment PwShown     // the computer's password typed for the Passwords page then (shown for five minutes after)
+	bool PwChecking    // that password being checked (PAM's, as logging in checks it)
+	str PwSaid         // what the check said, if it was wrong
+	str Copied         // a password copied, taken off the clipboard after a while
 	str SyncSaid       // what setting sync up said went wrong
 	str SaveSite       // a password the bar asks about saving: its site, user and password
 	str SaveUser
@@ -397,11 +402,27 @@ object browser : gtk.window {
 		}
 		if M.starts_with "copy " {
 			long N = M[5 to M.length - 1].to_long
-			if N >= 0 && N < Vault.Logins.length {
+			if N >= 0 && N < Vault.Logins.length && passwords_open {
 				gtk.set_clipboard Vault.Logins[N].Password
+				// (taken off the clipboard after half a minute, if it's still there)
+				Copied = Vault.Logins[N].Password.copy
+				after time.seconds(30), unclip
 			}
 			return
-		} else if M.starts_with "forget " {
+		} else if M.starts_with "unlock " {
+			// the computer's password, for the Passwords page
+			str Typed = M[7 to M.length - 1]
+			if !PwChecking && secrets.begin_login_check("cabweb", Typed) {
+				PwChecking = true
+				PwSaid = ""
+				after time.milliseconds(200), password_checked
+			}
+			return
+		} else if M == "lock" {
+			PwShown = (moment)0
+			show_own "passwords"
+			return
+		} else if M.starts_with("forget ") && passwords_open {
 			Vault.forget M[7 to M.length - 1].to_long
 			sync_soon
 			show_own "passwords"
@@ -1415,6 +1436,53 @@ object browser : gtk.window {
 
 	// ---- Cabweb's own pages: the start page, the history, the bookmarks, the downloads
 
+	// ---- the passwords kept safe: the computer's password asked before
+	// they're shown (good for five minutes), and one copied taken off the
+	// clipboard after half a minute
+
+	bool passwords_open {
+		return time.since(PwShown).seconds < 300.0
+	}
+
+	void password_checked {
+		int Said = secrets.login_check
+		if Said < 0 {
+			after time.milliseconds(200), password_checked
+			return
+		}
+		PwChecking = false
+		if Said == 1 {
+			PwShown = time.now
+			// (locked again after five minutes)
+			after time.minutes(5), passwords_lock
+		} else {
+			PwSaid = "That isn't this computer's password."
+		}
+		if Tabs[Current].Own == "passwords" {
+			show_own "passwords"
+		}
+	}
+
+	void passwords_lock {
+		if !passwords_open {
+			for I in Tabs.length {
+				if Tabs[I].Own == "passwords" {
+					long Was = Current
+					Current = I
+					show_own "passwords"
+					Current = Was
+				}
+			}
+		}
+	}
+
+	void unclip {
+		if Copied != "" && gtk.clipboard == Copied {
+			gtk.set_clipboard ""
+		}
+		Copied = ""
+	}
+
 	void show_own const str &Own {
 		Tabs[Current].Own = Own.copy
 		Tabs[Current].Page.show_html own_page(Own), ""
@@ -1457,8 +1525,20 @@ object browser : gtk.window {
 			Body = "<h1>Passwords</h1>"
 			if !Vault.Ready {
 				Body += "<p class=sub style='white-space:normal'>" + html(Vault.Problem) + "</p>"
+			} else if !passwords_open {
+				// (the computer's password first: whoever's at it can't read them all)
+				str Field = "style='background:" + L.Card + ";color:" + L.Text + ";border:1px solid " + L.Border + ";border-radius:" + L.Radius.text + "px;padding:10px 14px;font:inherit;width:min(360px,90%);margin:4px 0'"
+				Body += "<p class=sub style='white-space:normal;max-width:640px'>Type this computer's password to see your saved passwords.</p>" +
+					"<form onsubmit=\"post('unlock ' + document.getElementById('p').value); document.getElementById('p').value = ''; return false\">" +
+					"<input id=p type=password autofocus placeholder='Your password' " + Field + "> <button>Show them</button></form>"
+				if PwChecking {
+					Body += "<p class=sub>Checking…</p>"
+				} else if PwSaid != "" {
+					Body += "<p style='color:" + L.Danger + "'>" + html(PwSaid) + "</p>"
+				}
 			} else {
-				Body += "<p class=sub style='white-space:normal;max-width:640px'>Kept locked, with a key from your desktop's keyring. Each is only ever offered to the site it was saved on.</p>"
+				Body += "<p class=sub style='white-space:normal;max-width:640px'>Kept locked, with a key from your desktop's keyring. Each is only ever offered to the site it was saved on. A copied password is taken off the clipboard after half a minute.</p>"
+				Body += "<p><button onclick=\"post('lock')\">Hide them again</button></p>"
 				Body += "<p><button onclick=\"post('import')\">Import from Firefox or Chrome (their exported CSV file)</button></p>"
 				for I in Vault.Logins.length {
 					if Vault.Logins[I].Deleted {

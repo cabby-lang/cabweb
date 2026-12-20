@@ -55,8 +55,11 @@ cabweb --private [ADDRESS]
     (GNOME Keyring or KeePassXC), which unlocks when you log in, so
     there's nothing to type, and the file is no use copied off the
     computer.
-  - The Passwords page (from the menu) lists them. You can copy a
-    password or remove one there, and import passwords exported from
+  - The Passwords page (from the menu) lists them, once you've typed
+    this computer's password (checked as logging in checks it; shown for
+    five minutes, or until you hide them again). You can copy a password
+    there (it's taken off the clipboard half a minute later, if it's
+    still there) or remove one, and import passwords exported from
     Firefox or Chrome (their CSV file).
   - Private windows fill passwords in, but never save them.
 - **Sync.** Your bookmarks, history and saved passwords can be kept the
