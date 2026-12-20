@@ -38,7 +38,7 @@ cabweb-sync: src/sync_server.cby $(shell command -v $(CABBY))
 
 check: $(SOURCES)
 	$(CABBY) --check $(SRC)/cabweb.cby
-	$(CABBY) --style src/cabweb.cby
+	$(CABBY) --style $(SRC)/cabweb.cby
 	$(CABBY) --check src/sync_server.cby
 	$(CABBY) --style src/sync_server.cby
 
