@@ -1,8 +1,10 @@
 # cabweb-sync as a service of your own (systemd's user services):
 #     systemctl --user enable --now cabweb-sync
 # It keeps what it's sent in ~/.local/share/cabweb-sync, on port 8471.
-# On a server you leave on, `loginctl enable-linger` keeps it running
-# while you're not logged in.
+# On a server you leave on, `sudo loginctl enable-linger $USER` keeps it
+# running while you're not logged in (without it, it stops when you log
+# out). It's yours: `systemctl --user status cabweb-sync` (not plain
+# systemctl) shows it, and `cabweb-sync status` says what's what.
 [Unit]
 Description=cabweb-sync: Cabweb's bookmarks, history and passwords, kept for your computers
 After=network-online.target
