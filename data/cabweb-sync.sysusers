@@ -1,0 +1,2 @@
+# the user cabweb-sync's system service runs as: no login, its home its folder
+u cabweb-sync - "Cabweb's sync server" /var/lib/cabweb-sync

@@ -152,36 +152,47 @@ object sync_server {
 
 	// what's what: whether it's running, how it's kept running, and the
 	// address to give Cabweb
-	void status long Port {
+	void status long Port, bool FolderGiven {
 		bool Running = running_here Port
 		println "cabweb-sync on this computer:"
 		println "  running, on port " + Port.text + ":", Running ? "yes" : "no"
-		str Enabled = shell.try_program({"systemctl", "--user", "is-enabled", "cabweb-sync"}).trim
-		str Active = shell.try_program({"systemctl", "--user", "is-active", "cabweb-sync"}).trim
 		// (their first lines: without a session's bus, systemctl says why after)
-		Enabled = Enabled.split("\n")[0].trim
-		Active = Active.split("\n")[0].trim
-		bool Set = Enabled != "" && Enabled != "not-found"
-		println "  as a service of yours (systemctl --user):", Set ? Enabled + ", " + Active : "not set up"
-		str Linger = shell.try_program({"loginctl", "show-user", users.name, "--property=Linger"}).trim
-		bool Lingers = Linger == "Linger=yes"
-		println "  kept running when you're logged out (linger):", Lingers ? "yes" : "no"
-		long Accounts = 0
-		if directories.exists Folder + "/accounts" {
-			Accounts = directories.list(Folder + "/accounts").length
+		str System = shell.try_program({"systemctl", "is-enabled", "cabweb-sync"}).split("\n")[0].trim
+		str SystemActive = shell.try_program({"systemctl", "is-active", "cabweb-sync"}).split("\n")[0].trim
+		bool AsSystem = System == "enabled"
+		str Enabled = shell.try_program({"systemctl", "--user", "is-enabled", "cabweb-sync"}).split("\n")[0].trim
+		str Active = shell.try_program({"systemctl", "--user", "is-active", "cabweb-sync"}).split("\n")[0].trim
+		bool AsUser = Enabled == "enabled"
+		bool Lingers = shell.try_program({"loginctl", "show-user", users.name, "--property=Linger"}).trim == "Linger=yes"
+		if AsSystem {
+			println "  as the system's service (systemctl):", System + ", " + SystemActive
+		} else if AsUser {
+			println "  as a service of yours (systemctl --user):", Enabled + ", " + Active
+			println "  kept running when you're logged out (linger):", Lingers ? "yes" : "no"
+		} else {
+			println "  as a service: not set up"
 		}
-		println "  accounts:", Accounts, "(kept in " + Folder + ")"
+		// (the system's service keeps its accounts in its own folder)
+		str Where = AsSystem && !FolderGiven ? "/var/lib/cabweb-sync" : Folder.copy
+		long Accounts = 0
+		if directories.exists Where + "/accounts" {
+			Accounts = directories.list(Where + "/accounts").length
+		}
+		println "  accounts:", Accounts, "(kept in " + Where + ")"
 		println "  the address for Cabweb: " + networks.local_address + ":" + Port.text
 		println ""
-		if Enabled != "enabled" {
-			println "To keep it running:  systemctl --user enable --now cabweb-sync"
+		if !AsSystem && !AsUser {
+			println "To keep it running on a server, as the system's own service (whoever's logged in):"
+			println "  sudo make install-server, then sudo systemctl enable --now cabweb-sync"
+			println "Or as a service of yours:  systemctl --user enable --now cabweb-sync"
 		}
-		if !Lingers {
+		if AsUser && !Lingers {
 			println "A service of yours stops when you log out (and starts again when you log in), so"
 			println "computers can't reach it meanwhile. To keep it running:  sudo loginctl enable-linger " + users.name
+			println "(or, on a server, the system's own service: sudo make install-server)"
 		}
-		if Enabled == "enabled" && Lingers && !Running {
-			println "It isn't answering: journalctl --user -u cabweb-sync says why"
+		if (AsSystem || AsUser) && !Running {
+			println "It isn't answering: " + (AsSystem ? "journalctl -u cabweb-sync" : "journalctl --user -u cabweb-sync") + " says why"
 		}
 		if Running {
 			println "If a computer can't reach it, check that it can reach this one at that address (a firewall"
@@ -205,6 +216,7 @@ int main int Argc, str Argv[] {
 	sync_server S
 	S.Folder = directories.save_folder "cabweb-sync"
 	long Port = 8471
+	bool FolderGiven
 	bool Here
 	str Cert
 	str Key
@@ -217,6 +229,7 @@ int main int Argc, str Argv[] {
 			I += 1
 		} else if A == "--folder" && I + 1 < Argc {
 			S.Folder = Argv[I + 1].copy
+			FolderGiven = true
 			I += 1
 		} else if A == "--cert" && I + 1 < Argc {
 			Cert = Argv[I + 1].copy
@@ -234,7 +247,7 @@ int main int Argc, str Argv[] {
 	if What == "serve" {
 		S.serve Port, Here, Cert, Key
 	} else if What == "status" {
-		S.status Port
+		S.status Port, FolderGiven
 	} else if What == "new-account" {
 		S.new_account
 	} else {

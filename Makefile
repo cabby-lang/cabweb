@@ -54,11 +54,24 @@ install: cabweb cabweb-sync
 	install -Dm644 cabweb-sync.service.made $(DESTDIR)$(PREFIX)/lib/systemd/user/cabweb-sync.service
 	rm -f cabweb-sync.service.made
 
+# on a server: cabweb-sync as the system's own service, run as a user of
+# its own (made now by systemd-sysusers), whoever's logged in
+install-server: cabweb-sync
+	install -Dm755 cabweb-sync $(DESTDIR)$(PREFIX)/bin/cabweb-sync
+	sed 's|/usr/local/bin|$(PREFIX)/bin|' data/cabweb-sync-system.service > cabweb-sync-system.service.made
+	install -Dm644 cabweb-sync-system.service.made $(DESTDIR)$(PREFIX)/lib/systemd/system/cabweb-sync.service
+	rm -f cabweb-sync-system.service.made
+	install -Dm644 data/cabweb-sync.sysusers $(DESTDIR)$(PREFIX)/lib/sysusers.d/cabweb-sync.conf
+	@if [ -z "$(DESTDIR)" ]; then systemd-sysusers $(PREFIX)/lib/sysusers.d/cabweb-sync.conf && systemctl daemon-reload && \
+		echo "Now: sudo systemctl enable --now cabweb-sync" && \
+		echo "and: sudo -u cabweb-sync $(PREFIX)/bin/cabweb-sync new-account --folder /var/lib/cabweb-sync"; fi
+
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/cabweb $(DESTDIR)$(PREFIX)/bin/cabweb-sync $(DESTDIR)$(PREFIX)/share/applications/cabweb.desktop \
-		$(DESTDIR)$(PREFIX)/share/cabby/settings/cabweb.settings $(DESTDIR)$(PREFIX)/lib/systemd/user/cabweb-sync.service
+		$(DESTDIR)$(PREFIX)/share/cabby/settings/cabweb.settings $(DESTDIR)$(PREFIX)/lib/systemd/user/cabweb-sync.service \
+		$(DESTDIR)$(PREFIX)/lib/systemd/system/cabweb-sync.service $(DESTDIR)$(PREFIX)/lib/sysusers.d/cabweb-sync.conf
 
 clean:
 	rm -rf cabweb cabweb-sync build
 
-.PHONY: all check test install uninstall clean
+.PHONY: all check test install install-server uninstall clean

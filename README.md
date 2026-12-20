@@ -93,7 +93,30 @@ cabweb-sync new-account      # an account, and its token: keep it for Cabweb
 cabweb-sync serve            # keeps things in ~/.local/share/cabweb-sync, on port 8471
 ```
 
-To keep it running, as a service of your own (both lines, once):
+**On a server**, run it as the system's own service: it then runs from
+when the server starts, whoever's logged in, as a user of its own
+(`cabweb-sync`, with no login, that can reach nothing but its folder),
+not as you, and not as root:
+
+```
+sudo make install-server             # the service, and its user
+sudo systemctl enable --now cabweb-sync
+sudo -u cabweb-sync cabweb-sync new-account --folder /var/lib/cabweb-sync
+```
+
+It keeps everything in `/var/lib/cabweb-sync`. `sudo systemctl status
+cabweb-sync` and `journalctl -u cabweb-sync` show how it's doing. Accounts
+made before, as yourself, can come with it, so your computers carry on
+with the same token and sync code:
+
+```
+systemctl --user disable --now cabweb-sync
+sudo cp -r ~/.local/share/cabweb-sync/accounts /var/lib/cabweb-sync/
+sudo chown -R cabweb-sync:cabweb-sync /var/lib/cabweb-sync
+sudo systemctl restart cabweb-sync
+```
+
+**On a computer of your own**, it can be a service of yours instead (both lines, once):
 
 ```
 systemctl --user enable --now cabweb-sync
