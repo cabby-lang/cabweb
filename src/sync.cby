@@ -205,7 +205,7 @@ object syncer {
 			Version = Kept["version"].long_or 0
 			Theirs = Kept["data"].str_or ""
 		} else if Status != 404 {
-			Problem = Status == 0 ? "Cabweb couldn't reach " + Server : "The server said " + Status.text + " to " + Name
+			Problem = Status == 0 ? "Cabweb couldn't reach " + Server + " (" + Get.error + ")" : "The server said " + Status.text + " to " + Name
 			return false
 		}
 		for Try in 4 {
@@ -237,7 +237,7 @@ object syncer {
 				Version = Newer["version"].long_or 0
 				Theirs = Newer["data"].str_or ""
 			} else {
-				Problem = Said == 0 ? "Cabweb couldn't reach " + Server : "The server said " + Said.text + " to " + Name
+				Problem = Said == 0 ? "Cabweb couldn't reach " + Server + " (" + Send.error + ")" : "The server said " + Said.text + " to " + Name
 				return false
 			}
 		}

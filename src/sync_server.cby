@@ -3,6 +3,7 @@
 //
 //	cabweb-sync new-account            an account, and its token, to give Cabweb
 //	cabweb-sync serve [--port N] [--here] [--folder DIR] [--cert FILE --key FILE]
+//	cabweb-sync status [--port N]
 //
 // It never sees what it keeps: Cabweb locks each thing with a key of its
 // own (AES-256-GCM) before it's sent, and the key never leaves your
@@ -30,6 +31,8 @@ use directories
 use secrets
 use hashes
 use json
+use shell
+use users
 
 const long MOST = 64000000      // the largest blob kept (64 MB): history and passwords are far smaller
 
@@ -118,6 +121,12 @@ object sync_server {
 	}
 
 	void serve long Port, bool Here, const str &Cert, const str &Key {
+		// (one running already, the service most likely: said so, not a
+		// panic about the port)
+		if running_here Port {
+			println "cabweb-sync is running here already, on port " + Port.text + ": `cabweb-sync status` says how it's kept running"
+			return
+		}
 		directories.make Folder + "/accounts"
 		if Cert != "" {
 			Web.set_certificate Cert, Key
@@ -130,6 +139,65 @@ object sync_server {
 		}
 		println "cabweb-sync: keeping", Folder, "on port", Web.port, Cert != "" ? "(HTTPS)" : "(HTTP: sealed already)"
 		events.run
+	}
+
+	// whether a cabweb-sync answers on this computer's port (a token it
+	// doesn't know: 401, as only it answers /v1/)
+	bool running_here long Port {
+		networks.request R = networks.request_to "http://127.0.0.1:" + Port.text + "/v1/"
+		R.set_header "Authorization", "Bearer not-an-account-but-long-enough-to-ask"
+		R.set_timeout 3
+		return R.send == 401
+	}
+
+	// what's what: whether it's running, how it's kept running, and the
+	// address to give Cabweb
+	void status long Port, bool FolderGiven {
+		bool Running = running_here Port
+		println "cabweb-sync on this computer:"
+		println "  running, on port " + Port.text + ":", Running ? "yes" : "no"
+		// (their first lines: without a session's bus, systemctl says why after)
+		str System = shell.try_program({"systemctl", "is-enabled", "cabweb-sync"}).split("\n")[0].trim
+		str SystemActive = shell.try_program({"systemctl", "is-active", "cabweb-sync"}).split("\n")[0].trim
+		bool AsSystem = System == "enabled"
+		str Enabled = shell.try_program({"systemctl", "--user", "is-enabled", "cabweb-sync"}).split("\n")[0].trim
+		str Active = shell.try_program({"systemctl", "--user", "is-active", "cabweb-sync"}).split("\n")[0].trim
+		bool AsUser = Enabled == "enabled"
+		bool Lingers = shell.try_program({"loginctl", "show-user", users.name, "--property=Linger"}).trim == "Linger=yes"
+		if AsSystem {
+			println "  as the system's service (systemctl):", System + ", " + SystemActive
+		} else if AsUser {
+			println "  as a service of yours (systemctl --user):", Enabled + ", " + Active
+			println "  kept running when you're logged out (linger):", Lingers ? "yes" : "no"
+		} else {
+			println "  as a service: not set up"
+		}
+		// (the system's service keeps its accounts in its own folder)
+		str Where = AsSystem && !FolderGiven ? "/var/lib/cabweb-sync" : Folder.copy
+		long Accounts = 0
+		if directories.exists Where + "/accounts" {
+			Accounts = directories.list(Where + "/accounts").length
+		}
+		println "  accounts:", Accounts, "(kept in " + Where + ")"
+		println "  the address for Cabweb: " + networks.local_address + ":" + Port.text
+		println ""
+		if !AsSystem && !AsUser {
+			println "To keep it running on a server, as the system's own service (whoever's logged in):"
+			println "  sudo make install-server, then sudo systemctl enable --now cabweb-sync"
+			println "Or as a service of yours:  systemctl --user enable --now cabweb-sync"
+		}
+		if AsUser && !Lingers {
+			println "A service of yours stops when you log out (and starts again when you log in), so"
+			println "computers can't reach it meanwhile. To keep it running:  sudo loginctl enable-linger " + users.name
+			println "(or, on a server, the system's own service: sudo make install-server)"
+		}
+		if (AsSystem || AsUser) && !Running {
+			println "It isn't answering: " + (AsSystem ? "journalctl -u cabweb-sync" : "journalctl --user -u cabweb-sync") + " says why"
+		}
+		if Running {
+			println "If a computer can't reach it, check that it can reach this one at that address (a firewall"
+			println "may keep port " + Port.text + " closed), and that this computer's address hasn't changed."
+		}
 	}
 
 	void new_account {
@@ -148,6 +216,7 @@ int main int Argc, str Argv[] {
 	sync_server S
 	S.Folder = directories.save_folder "cabweb-sync"
 	long Port = 8471
+	bool FolderGiven
 	bool Here
 	str Cert
 	str Key
@@ -160,6 +229,7 @@ int main int Argc, str Argv[] {
 			I += 1
 		} else if A == "--folder" && I + 1 < Argc {
 			S.Folder = Argv[I + 1].copy
+			FolderGiven = true
 			I += 1
 		} else if A == "--cert" && I + 1 < Argc {
 			Cert = Argv[I + 1].copy
@@ -176,11 +246,14 @@ int main int Argc, str Argv[] {
 	}
 	if What == "serve" {
 		S.serve Port, Here, Cert, Key
+	} else if What == "status" {
+		S.status Port, FolderGiven
 	} else if What == "new-account" {
 		S.new_account
 	} else {
 		println "cabweb-sync new-account: an account, and its token, to give Cabweb"
 		println "cabweb-sync serve [--port N] [--here] [--folder DIR] [--cert FILE --key FILE]: keeps them (port 8471)"
+		println "cabweb-sync status [--port N]: whether it's running, how it's kept running, and its address for Cabweb"
 		return What == "" || What == "--help" || What == "-h" ? 0 : 1
 	}
 	return 0

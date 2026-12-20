@@ -1,0 +1,31 @@
+# cabweb-sync as the system's own service, on a server: run as a user of
+# its own (cabweb-sync, which has no login and can't reach anything else),
+# keeping what it's sent in /var/lib/cabweb-sync, on port 8471. Running
+# whoever's logged in, or nobody. `make install-server` puts it in place;
+#     sudo systemctl enable --now cabweb-sync
+#     sudo -u cabweb-sync cabweb-sync new-account --folder /var/lib/cabweb-sync
+[Unit]
+Description=cabweb-sync: Cabweb's bookmarks, history and passwords, kept for your computers
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=cabweb-sync
+Group=cabweb-sync
+StateDirectory=cabweb-sync
+ExecStart=/usr/local/bin/cabweb-sync serve --folder /var/lib/cabweb-sync
+Restart=on-failure
+# (nothing it doesn't need: no new privileges, the system read-only but for
+# its own folder, no home folders, no devices)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
