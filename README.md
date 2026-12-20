@@ -123,8 +123,8 @@ How it works:
 
 - **Filling in other forms**: addresses, names and the like.
 - **Syncing settings** as well (the search, the home page).
-- **A `use gui` version**, so it matches the rest of the suite underneath
-  as well, and runs on a Mac with the Mac's own WebKit.
+- **The `use gui` version** used day to day (it's new: see Building),
+  and later on a Mac, with the Mac's own WebKit.
 
 ## Building
 
@@ -139,3 +139,21 @@ sudo make install
 
 `make test` runs it in a virtual display (`xvfb-run`), with its pages
 served by a small web server on the same computer.
+
+### In gui windows
+
+Cabweb can also be built on Cabby's own gui windows (SDL), as the rest of
+the suite is, instead of GTK's. Its pages are then drawn by WPE WebKit,
+off screen, and shown by gui. That needs Cabby with its gui and web
+libraries built against WPE WebKit 2.52 or later (`sdl3 sdl3_ttf
+wpewebkit` on Arch; Debian 13's WPE is too old, so there it's the gtk
+one for now):
+
+```
+make WINDOWS=gui
+sudo make install
+```
+
+The program is the same; only `use gtk` becomes `use gui` (the Makefile
+makes those copies of the sources in `build/gui`). Not there yet in gui
+windows: a page's right-click menu, and its `prompt` questions.
