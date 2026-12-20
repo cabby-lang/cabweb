@@ -5,6 +5,13 @@
 
 use databases
 use directories
+use json
+use time
+
+// the time now, in milliseconds since 1970: when a bookmark changed
+long now_ms {
+	return (long)time.now / 1000000
+}
 
 // a bookmark, or a page in the history
 struct place {
@@ -21,6 +28,25 @@ object places {
 		Db = databases.open Folder + "/places.db"
 		Db.run "CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY, title TEXT, address TEXT UNIQUE, folder TEXT DEFAULT '')"
 		Db.run "CREATE TABLE IF NOT EXISTS history (address TEXT PRIMARY KEY, title TEXT, visits INTEGER, last INTEGER)"
+		Db.run "CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT)"
+		// (for syncing: when a bookmark changed, and a removed one kept as
+		// removed, so the other computers remove it too; added to a
+		// places.db from before)
+		bool Modified
+		bool Deleted
+		for Row in Db.rows "PRAGMA table_info(bookmarks)" {
+			if Row["name"] == "modified" {
+				Modified = true
+			} else if Row["name"] == "deleted" {
+				Deleted = true
+			}
+		}
+		if !Modified {
+			Db.run "ALTER TABLE bookmarks ADD COLUMN modified INTEGER DEFAULT 0"
+		}
+		if !Deleted {
+			Db.run "ALTER TABLE bookmarks ADD COLUMN deleted INTEGER DEFAULT 0"
+		}
 		Open = true
 	}
 
@@ -28,22 +54,23 @@ object places {
 
 	list place bookmarks {
 		list place Out
-		for Row in Db.rows "SELECT title, address FROM bookmarks ORDER BY id" {
+		for Row in Db.rows "SELECT title, address FROM bookmarks WHERE deleted = 0 ORDER BY id" {
 			Out.add place{.Title = Row["title"].copy, .Address = Row["address"].copy}
 		}
 		return Out
 	}
 
 	bool is_bookmarked const str &Address {
-		return Db.value_with("SELECT count(*) FROM bookmarks WHERE address = ?", {Address.copy}) != "0"
+		return Db.value_with("SELECT count(*) FROM bookmarks WHERE address = ? AND deleted = 0", {Address.copy}) != "0"
 	}
 
 	void add_bookmark const str &Title, const str &Address {
-		Db.run_with "INSERT OR IGNORE INTO bookmarks (title, address) VALUES (?, ?)", {Title.copy, Address.copy}
+		Db.run_with "INSERT INTO bookmarks (title, address, modified, deleted) VALUES (?, ?, ?, 0) ON CONFLICT(address) DO UPDATE SET title = excluded.title, modified = excluded.modified, deleted = 0", {Title.copy, Address.copy, now_ms.text}
 	}
 
+	// (kept, marked removed, for syncing)
 	void remove_bookmark const str &Address {
-		Db.run_with "DELETE FROM bookmarks WHERE address = ?", {Address.copy}
+		Db.run_with "UPDATE bookmarks SET deleted = 1, modified = ? WHERE address = ?", {now_ms.text, Address.copy}
 	}
 
 	// ---- history
@@ -70,6 +97,80 @@ object places {
 
 	void forget_history {
 		Db.run "DELETE FROM history"
+		Db.run_with "INSERT INTO meta (name, value) VALUES ('history forgotten', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value", {now_ms.text}
+	}
+
+	// ---- syncing: what's kept, as JSON, and another computer's merged in
+
+	// every bookmark, the removed ones too: [{"a": address, "t": title, "m": changed, "d": removed}]
+	json bookmarks_json {
+		json All = json.list
+		for Row in Db.rows "SELECT title, address, modified, deleted FROM bookmarks ORDER BY id" {
+			json B = json.lookup
+			B["a"] = Row["address"].copy
+			B["t"] = Row["title"].copy
+			B["m"] = Row["modified"].to_long
+			B["d"] = Row["deleted"] == "1"
+			All.add B
+		}
+		return All
+	}
+
+	// another computer's: for each, the one changed last wins
+	void merge_bookmarks const json &Theirs {
+		for B in Theirs {
+			str A = B["a"].str_or ""
+			long M = B["m"].long_or 0
+			if A == "" {
+				continue
+			}
+			list str Values = {A.copy}
+			str Mine = Db.value_with "SELECT coalesce(max(modified), -1) FROM bookmarks WHERE address = ?", Values
+			if M > Mine.to_long {
+				Db.run_with "INSERT INTO bookmarks (title, address, modified, deleted) VALUES (?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET title = excluded.title, modified = excluded.modified, deleted = excluded.deleted", {B["t"].str_or(""), A.copy, M.text, B["d"].bool_or(false) ? "1" : "0"}
+			}
+		}
+	}
+
+	long history_forgotten {
+		return Db.value("SELECT coalesce((SELECT value FROM meta WHERE name = 'history forgotten'), '0')").to_long
+	}
+
+	// the most recent pages: {"forgotten": when, "pages": [{"a", "t", "v": visits, "l": last}]}
+	json history_json {
+		json H = json.lookup
+		H["forgotten"] = history_forgotten
+		json Pages = json.list
+		for Row in Db.rows "SELECT address, title, visits, last FROM history ORDER BY last DESC LIMIT 5000" {
+			json P = json.lookup
+			P["a"] = Row["address"].copy
+			P["t"] = Row["title"].copy
+			P["v"] = Row["visits"].to_long
+			P["l"] = Row["last"].to_long
+			Pages.add P
+		}
+		H["pages"] = Pages
+		return H
+	}
+
+	// another computer's: the visits most counted, the last visit latest;
+	// forgotten on either, forgotten on both
+	void merge_history const json &Theirs {
+		long Forgotten = Theirs["forgotten"].long_or 0
+		if Forgotten > history_forgotten {
+			Db.run_with "INSERT INTO meta (name, value) VALUES ('history forgotten', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value", {Forgotten.text}
+			// (history's last visits are in seconds)
+			Db.run_with "DELETE FROM history WHERE last * 1000 <= ?", {Forgotten.text}
+		}
+		long Since = history_forgotten
+		for P in Theirs["pages"] {
+			str A = P["a"].str_or ""
+			long Last = P["l"].long_or 0
+			if A == "" || Last * 1000 <= Since {
+				continue
+			}
+			Db.run_with "INSERT INTO history (address, title, visits, last) VALUES (?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET visits = max(visits, excluded.visits), title = CASE WHEN excluded.last > last AND excluded.title != '' THEN excluded.title ELSE title END, last = max(last, excluded.last)", {A.copy, P["t"].str_or(""), P["v"].long_or(1).text, Last.text}
+		}
 	}
 
 	// ---- what's typed: bookmarks first, then the pages most visited
@@ -80,10 +181,10 @@ object places {
 		}
 		str Like = "%" + Typed.trim + "%"
 		list str Values = {Like.copy, Like.copy, Most.text}
-		for Row in Db.rows_with "SELECT title, address FROM bookmarks WHERE address LIKE ? OR title LIKE ? LIMIT ?", Values {
+		for Row in Db.rows_with "SELECT title, address FROM bookmarks WHERE deleted = 0 AND (address LIKE ? OR title LIKE ?) LIMIT ?", Values {
 			Out.add place{.Title = Row["title"].copy, .Address = Row["address"].copy}
 		}
-		for Row in Db.rows_with "SELECT title, address FROM history WHERE (address LIKE ? OR title LIKE ?) AND address NOT IN (SELECT address FROM bookmarks) ORDER BY visits DESC, last DESC LIMIT ?", Values {
+		for Row in Db.rows_with "SELECT title, address FROM history WHERE (address LIKE ? OR title LIKE ?) AND address NOT IN (SELECT address FROM bookmarks WHERE deleted = 0) ORDER BY visits DESC, last DESC LIMIT ?", Values {
 			if Out.length < Most {
 				Out.add place{.Title = Row["title"].copy, .Address = Row["address"].copy}
 			}

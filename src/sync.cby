@@ -1,0 +1,247 @@
+// sync.cby -- Cabweb's side of syncing with cabweb-sync (src/sync_server.cby):
+// your bookmarks, history and saved passwords, the same on each of your
+// computers.
+//
+// Everything is locked before it's sent, with a sync key (32 random bytes,
+// AES-256-GCM: Cabby's secrets) that never leaves your computers, so the
+// server keeps only what it can't read. The key and the account's token
+// are kept in the desktop's keyring; the server's address in Cabweb's
+// settings (sync_server).
+//
+// The first computer is set up with the server's address and an account's
+// token (cabweb-sync new-account); it makes the sync key. Each other one
+// joins with the first's sync code: the address, the token and the key
+// together, as one line to copy across.
+//
+// A sync: for bookmarks, history and passwords in turn, the server's copy
+// is fetched, unlocked and merged in (the one changed last wins; history
+// keeps the most visits and the latest visit), and if that changed
+// anything the server doesn't have, the merged copy is locked and sent,
+// as a new version of the one fetched. If another computer was first
+// (409), its copy is merged in too, and sent again.
+
+use networks
+use secrets
+use settings
+use bytes
+use json
+use local places
+use local vault
+
+object syncer {
+	str Server       // "http://myserver:8471"
+	str Token        // the account's
+	str Key          // the sync key
+	str Problem      // why the last sync didn't work ("" if it did)
+	str Last         // when it last worked, as it's shown
+	long Syncs       // how many have worked, this time Cabweb's run
+
+	bool on const {
+		return Server != "" && Token != "" && Key != ""
+	}
+
+	void load {
+		Server = settings.get "cabweb", "sync_server", ""
+		if Server != "" && secrets.can_use_keyring {
+			Token = secrets.from_keyring "cabweb", "sync token"
+			Key = secrets.from_keyring "cabweb", "sync key"
+		}
+	}
+
+	// the server's address as it's typed: "myserver:8471" is http://myserver:8471
+	str server_address const str &Typed const {
+		str T = Typed.trim
+		while T.ends_with "/" {
+			T = T[0 to T.length - 2]
+		}
+		if !T.contains("://") {
+			T = "http://" + T
+		}
+		return T
+	}
+
+	// (a request to the server, with the account's token)
+	networks.request ask const str &Path {
+		networks.request R = networks.request_to Server + Path
+		R.set_header "Authorization", "Bearer " + Token
+		R.set_timeout 15
+		return R
+	}
+
+	// whether the server's there, and the token's an account's ("" if so,
+	// else why not)
+	str check {
+		networks.request R = ask "/v1/"
+		int Status = R.send
+		if Status == 0 {
+			return "Cabweb couldn't reach " + Server + " (" + R.error + ")"
+		} else if Status == 401 {
+			return "The server doesn't know that token (cabweb-sync new-account makes one)"
+		} else if !R.worked {
+			return "The server said " + Status.text
+		}
+		return ""
+	}
+
+	// set up on the first computer: a new sync key
+	str begin const str &Typed, const str &AccountToken {
+		Server = server_address Typed
+		Token = AccountToken.trim
+		str Why = check
+		if Why != "" {
+			Server = ""
+			return Why
+		}
+		// (an account with things in it already is another computer's: its
+		// key is needed, from its sync code)
+		networks.request R = ask "/v1/c/bookmarks"
+		if R.send == 200 {
+			Server = ""
+			return "That account has things in it already, from another computer: join with that computer's sync code instead"
+		}
+		Key = secrets.make_key
+		return keep
+	}
+
+	// joined from another computer's sync code
+	str join const str &Code {
+		str C = Code.trim
+		if !C.starts_with("cabweb-sync:") {
+			return "That isn't a sync code (one starts cabweb-sync:)"
+		}
+		str Packed = C[12 to C.length - 1]
+		str Text = bytes.from_base64(Packed).str_
+		if !json.can_read(Text) {
+			return "That sync code isn't whole: copy all of it"
+		}
+		json J = json.read Text
+		Server = J["s"].str_or ""
+		Token = J["t"].str_or ""
+		Key = J["k"].str_or ""
+		str Why = check
+		if Why != "" {
+			Server = ""
+			return Why
+		}
+		return keep
+	}
+
+	// (the server's address in the settings, the token and key in the keyring)
+	str keep {
+		if !secrets.keep_in_keyring("cabweb", "sync token", Token) || !secrets.keep_in_keyring("cabweb", "sync key", Key) {
+			str Why = "The keyring wouldn't keep the sync key: " + secrets.keyring_problem
+			Server = ""
+			return Why
+		}
+		settings.set "cabweb", "sync_server", Server
+		return ""
+	}
+
+	// the sync code, for the other computers: the address, token and key
+	str code const {
+		json J = json.lookup
+		J["s"] = Server.copy
+		J["t"] = Token.copy
+		J["k"] = Key.copy
+		return "cabweb-sync:" + bytes.from_str(J.text).base64
+	}
+
+	// syncing turned off here (the server keeps what it has)
+	void stop {
+		secrets.remove_from_keyring "cabweb", "sync token"
+		secrets.remove_from_keyring "cabweb", "sync key"
+		settings.forget "cabweb", "sync_server"
+		Server = ""
+		Token = ""
+		Key = ""
+		Problem = ""
+	}
+
+	// ---- a sync
+
+	void sync places &Places, vault &Vault {
+		if !on {
+			return
+		}
+		Problem = ""
+		if !one("bookmarks", Places, Vault) || !one("history", Places, Vault) {
+			return
+		}
+		if Vault.Ready && !one("passwords", Places, Vault) {
+			return
+		}
+		Syncs += 1
+	}
+
+	// (what's kept here of one kind, as JSON text)
+	str mine const str &Name, places &Places, vault &Vault {
+		if Name == "bookmarks" {
+			return Places.bookmarks_json.text
+		} else if Name == "history" {
+			return Places.history_json.text
+		}
+		return Vault.as_json.text
+	}
+
+	// (another computer's merged in)
+	void merge const str &Name, const json &Theirs, places &Places, vault &Vault {
+		if Name == "bookmarks" {
+			Places.merge_bookmarks Theirs
+		} else if Name == "history" {
+			Places.merge_history Theirs
+		} else {
+			Vault.merge Theirs
+		}
+	}
+
+	// one kind synced: true if it worked
+	bool one const str &Name, places &Places, vault &Vault {
+		networks.request Get = ask "/v1/c/" + Name
+		int Status = Get.send
+		long Version = 0
+		str Theirs
+		if Status == 200 {
+			json Kept = Get.answer_json
+			Version = Kept["version"].long_or 0
+			Theirs = Kept["data"].str_or ""
+		} else if Status != 404 {
+			Problem = Status == 0 ? "Cabweb couldn't reach " + Server : "The server said " + Status.text + " to " + Name
+			return false
+		}
+		for Try in 4 {
+			str TheirText
+			if Theirs != "" {
+				if !secrets.can_unlock_with_key(Theirs, Key) {
+					Problem = "The server's " + Name + " are locked with another sync key: join again with a sync code from a computer that syncs"
+					return false
+				}
+				TheirText = secrets.unlock_with_key Theirs, Key
+				merge Name, json.read(TheirText), Places, Vault
+			}
+			str Merged = mine Name, Places, Vault
+			if Merged == TheirText {
+				return true   // (the server has it all already)
+			}
+			json Put = json.lookup
+			Put["version"] = Version
+			Put["data"] = secrets.lock_with_key Merged, Key
+			networks.request Send = ask "/v1/c/" + Name
+			Send.set_method "PUT"
+			Send.set_json Put
+			int Said = Send.send
+			if Said == 200 {
+				return true
+			} else if Said == 409 {
+				// (another computer was first: its copy merged in, and again)
+				json Newer = Send.answer_json
+				Version = Newer["version"].long_or 0
+				Theirs = Newer["data"].str_or ""
+			} else {
+				Problem = Said == 0 ? "Cabweb couldn't reach " + Server : "The server said " + Said.text + " to " + Name
+				return false
+			}
+		}
+		Problem = "Other computers kept syncing " + Name + " at the same moment: it'll be tried again"
+		return false
+	}
+}

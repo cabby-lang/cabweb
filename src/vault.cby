@@ -4,19 +4,29 @@
 // log in. Copied off the computer, the file is no use to anyone.
 //
 // Inside, once unlocked, it's JSON:
-//	{"logins": [{"site": "https://example.com", "user": "...", "password": "...", "added": "2026-12-20"}],
+//	{"logins": [{"site": "https://example.com", "user": "...", "password": "...", "modified": 1797000000000, "deleted": false}],
 //	 "never": ["https://..."]}
+// A removed login is kept, its password gone, marked deleted, so syncing
+// removes it from your other computers too.
 // A login's site is its origin (scheme, host and port), so a password is
 // only ever offered back to the site it was saved on.
 
 use secrets
 use files
 use json
+use time
 
 struct login {
 	str Site
 	str User
 	str Password
+	long Modified       // when it last changed, in milliseconds since 1970
+	bool Deleted        // removed (kept as removed, for syncing)
+}
+
+// the time now, in milliseconds since 1970
+long vault_now {
+	return (long)time.now / 1000000
 }
 
 object vault {
@@ -58,7 +68,7 @@ object vault {
 		}
 		json J = json.read secrets.unlock_with_key(Locked, Key)
 		for L in J["logins"] {
-			Logins.add login{.Site = L["site"].str_or(""), .User = L["user"].str_or(""), .Password = L["password"].str_or("")}
+			Logins.add login{.Site = L["site"].str_or(""), .User = L["user"].str_or(""), .Password = L["password"].str_or(""), .Modified = L["modified"].long_or(0), .Deleted = L["deleted"].bool_or(false)}
 		}
 		for N in J["never"] {
 			Never.add N.str_or("")
@@ -72,6 +82,13 @@ object vault {
 		if !Ready {
 			return
 		}
+		json J = as_json
+		files.write Path + ".new", secrets.lock_with_key(J.text, Key)
+		files.rename Path + ".new", Path
+	}
+
+	// everything in it, as JSON (to keep, or to sync)
+	json as_json {
 		json J = json.lookup
 		json All = json.list
 		for L in Logins {
@@ -79,6 +96,8 @@ object vault {
 			One["site"] = L.Site.copy
 			One["user"] = L.User.copy
 			One["password"] = L.Password.copy
+			One["modified"] = L.Modified
+			One["deleted"] = L.Deleted
 			All.add One
 		}
 		J["logins"] = All
@@ -87,16 +106,46 @@ object vault {
 			Nevers.add N.copy
 		}
 		J["never"] = Nevers
-		files.write Path + ".new", secrets.lock_with_key(J.text, Key)
-		files.rename Path + ".new", Path
+		return J
+	}
+
+	// another computer's merged in: for each login, the one changed last
+	// wins; never-for sites from both
+	void merge const json &Theirs {
+		for L in Theirs["logins"] {
+			str Site = L["site"].str_or ""
+			str User = L["user"].str_or ""
+			long M = L["modified"].long_or 0
+			bool Found
+			for I in Logins.length {
+				if Logins[I].Site == Site && Logins[I].User == User {
+					Found = true
+					if M > Logins[I].Modified {
+						Logins[I].Password = L["password"].str_or ""
+						Logins[I].Modified = M
+						Logins[I].Deleted = L["deleted"].bool_or false
+					}
+				}
+			}
+			if !Found && Site != "" {
+				Logins.add login{.Site = Site, .User = User, .Password = L["password"].str_or(""), .Modified = M, .Deleted = L["deleted"].bool_or(false)}
+			}
+		}
+		for N in Theirs["never"] {
+			str Site = N.str_or ""
+			if Site != "" && !never_for(Site) {
+				Never.add Site
+			}
+		}
+		save
 	}
 
 	// the logins saved for a site
 	list login for_site const str &Site const {
 		list login Out
 		for L in Logins {
-			if L.Site == Site {
-				Out.add login{.Site = L.Site.copy, .User = L.User.copy, .Password = L.Password.copy}
+			if L.Site == Site && !L.Deleted {
+				Out.add login{.Site = L.Site.copy, .User = L.User.copy, .Password = L.Password.copy, .Modified = L.Modified}
 			}
 		}
 		return Out
@@ -105,11 +154,22 @@ object vault {
 	// whether it's saved as it is (nothing to ask)
 	bool has const str &Site, const str &User, const str &Password const {
 		for L in Logins {
-			if L.Site == Site && L.User == User && L.Password == Password {
+			if L.Site == Site && L.User == User && L.Password == Password && !L.Deleted {
 				return true
 			}
 		}
 		return false
+	}
+
+	// how many are saved (not removed)
+	long saved_count const {
+		long N = 0
+		for L in Logins {
+			if !L.Deleted {
+				N += 1
+			}
+		}
+		return N
 	}
 
 	bool never_for const str &Site const {
@@ -126,17 +186,22 @@ object vault {
 		for I in Logins.length {
 			if Logins[I].Site == Site && Logins[I].User == User {
 				Logins[I].Password = Password.copy
+				Logins[I].Modified = vault_now
+				Logins[I].Deleted = false
 				save
 				return
 			}
 		}
-		Logins.add login{.Site = Site.copy, .User = User.copy, .Password = Password.copy}
+		Logins.add login{.Site = Site.copy, .User = User.copy, .Password = Password.copy, .Modified = vault_now}
 		save
 	}
 
+	// removed: its password gone, kept as removed (for syncing)
 	void forget long I {
 		if I >= 0 && I < Logins.length {
-			Logins.remove_at I
+			Logins[I].Password = ""
+			Logins[I].Deleted = true
+			Logins[I].Modified = vault_now
 			save
 		}
 	}
@@ -160,11 +225,10 @@ str origin_of const str &Address {
 	return Front + Host
 }
 
-// a strong new password: 20 random letters, digits and marks
+// a strong new password: 20 letters, digits and marks, at least one of
+// each, none that look alike
 str strong_password {
-	str K = secrets.make_key
-	str P = K[0 to 17]
-	return P.replace("+", "-").replace("/", "_") + "!7"
+	return secrets.random_password 20
 }
 
 // a CSV file's rows (Firefox's and Chrome's exported passwords): quoted

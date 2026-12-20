@@ -1,0 +1,17 @@
+// The tests' way to set a computer up to sync, as the Sync page does:
+// cabby tests/seed_sync.cby SERVER TOKEN KEY (run in that home's keyring).
+use secrets
+use settings
+
+int main int Argc, str Argv[] {
+	if Argc < 4 {
+		println "seed_sync SERVER TOKEN KEY"
+		return 1
+	}
+	if !secrets.keep_in_keyring("cabweb", "sync token", Argv[2]) || !secrets.keep_in_keyring("cabweb", "sync key", Argv[3]) {
+		println "the keyring wouldn't:", secrets.keyring_problem
+		return 1
+	}
+	settings.set "cabweb", "sync_server", Argv[1]
+	return 0
+}

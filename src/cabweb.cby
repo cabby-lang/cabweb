@@ -25,6 +25,10 @@
 // keyring (src/vault.cby), offered back only to the site they were saved
 // on, and filled in from the bar's third card ("Sign in as ...").
 //
+// Bookmarks, history and passwords sync with your own cabweb-sync server
+// (src/sync.cby), locked before they're sent with a key that never leaves
+// your computers: menu, Sync.
+//
 // A private window's pages keep nothing (no history, no cookies once it's
 // closed, nothing synced), and can go through a proxy of their own: Tor,
 // or a VPN's (WireGuard's wireproxy). The whole computer's VPN is turned
@@ -41,6 +45,8 @@ use local places
 use local address
 use local vault
 use local signin
+use local sync
+use time
 use json
 
 const double GAP = 10.0
@@ -88,6 +94,9 @@ object browser : gtk.window {
 
 	places Places
 	vault Vault
+	syncer Sync
+	bool ShowCode      // the Sync page showing the sync code
+	str SyncSaid       // what setting sync up said went wrong
 	str SaveSite       // a password the bar asks about saving: its site, user and password
 	str SaveUser
 	str SavePassword
@@ -137,6 +146,11 @@ object browser : gtk.window {
 		}
 		Places.open directories.save_folder("cabweb")
 		Vault.open directories.save_folder("cabweb")
+		if !Private {
+			Sync.load
+			after time.seconds(2), sync_now
+			every time.minutes(10), sync_now
+		}
 		Hover = -1
 		Picked = -1
 		Bar = add_canvas 0, (int)BAR_H
@@ -275,6 +289,8 @@ object browser : gtk.window {
 			return "Downloads"
 		} else if Own == "passwords" {
 			return "Passwords"
+		} else if Own == "sync" {
+			return "Sync"
 		}
 		return "New tab"
 	}
@@ -386,13 +402,41 @@ object browser : gtk.window {
 			return
 		} else if M.starts_with "forget " {
 			Vault.forget M[7 to M.length - 1].to_long
+			sync_soon
 			show_own "passwords"
 		} else if M == "import" {
 			ask_open_file import_chosen
+		} else if M.starts_with "sync begin " {
+			str Text = M[11 to M.length - 1]
+			if json.can_read Text {
+				json J = json.read Text
+				SyncSaid = Sync.begin J["s"].str_or(""), J["t"].str_or("")
+				if SyncSaid == "" {
+					sync_now
+				}
+			}
+			show_own "sync"
+		} else if M.starts_with "sync join " {
+			str Code = M[10 to M.length - 1]
+			SyncSaid = Sync.join Code
+			if SyncSaid == "" {
+				sync_now
+			}
+			show_own "sync"
+		} else if M == "sync now" {
+			sync_now
+		} else if M == "sync code" {
+			ShowCode = !ShowCode
+			show_own "sync"
+		} else if M == "sync stop" {
+			Sync.stop
+			ShowCode = false
+			show_own "sync"
 		}
 		if M.starts_with "remove " {
 			str Address = M[7 to M.length - 1]
 			Places.remove_bookmark Address
+			sync_soon
 			show_own "bookmarks"
 		} else if M == "forget history" {
 			Places.forget_history
@@ -455,6 +499,7 @@ object browser : gtk.window {
 	void answer_save const str &How {
 		if How == "save" {
 			Vault.keep SaveSite, SaveUser, SavePassword
+			sync_soon
 		} else if How == "never" {
 			Vault.never_save SaveSite
 		}
@@ -496,7 +541,7 @@ object browser : gtk.window {
 				str User = UserAt >= 0 && Rows[R].length > UserAt ? Rows[R][UserAt].copy : ""
 				str Password = Rows[R][PasswordAt].copy
 				if Site != "" && Password != "" && !Vault.has(Site, User, Password) {
-					Vault.Logins.add login{.Site = Site, .User = User, .Password = Password}
+					Vault.Logins.add login{.Site = Site, .User = User, .Password = Password, .Modified = vault_now}
 				}
 			}
 		}
@@ -505,6 +550,30 @@ object browser : gtk.window {
 			if Tabs[I].Own == "passwords" {
 				Tabs[I].Page.show_html own_page("passwords"), ""
 			}
+		}
+	}
+
+	// ---- syncing
+
+	// a sync now: then the pages showing what it changed, shown again
+	void sync_now {
+		if Private || !Sync.on {
+			return
+		}
+		Sync.sync Places, Vault
+		for I in Tabs.length {
+			str Own = Tabs[I].Own.copy
+			if Own == "sync" || Own == "bookmarks" || Own == "passwords" || Own == "history" || Own == "start" {
+				Tabs[I].Page.show_html own_page(Own), ""
+			}
+		}
+		Bar.redraw
+	}
+
+	// a sync a moment after something changed (a bookmark, a password)
+	void sync_soon {
+		if !Private && Sync.on {
+			after time.seconds(3), sync_now
 		}
 	}
 
@@ -647,6 +716,7 @@ object browser : gtk.window {
 		} else {
 			Places.add_bookmark page_title(Current), A
 		}
+		sync_soon
 		Bar.redraw
 	}
 
@@ -858,7 +928,7 @@ object browser : gtk.window {
 	// ---- the menu
 
 	list str menu_items const {
-		return {"New tab", "New private window", "History", "Bookmarks", "Passwords", "Downloads", "Find on the page", "Zoom out", "Zoom in", "Zoom as it is"}
+		return {"New tab", "New private window", "History", "Bookmarks", "Passwords", "Sync", "Downloads", "Find on the page", "Zoom out", "Zoom in", "Zoom as it is"}
 	}
 
 	void menu_item long N {
@@ -874,14 +944,16 @@ object browser : gtk.window {
 		} else if N == 4 {
 			new_tab_own "passwords"
 		} else if N == 5 {
-			new_tab_own "downloads"
+			new_tab_own "sync"
 		} else if N == 6 {
-			find_key
+			new_tab_own "downloads"
 		} else if N == 7 {
-			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom - 0.1
+			find_key
 		} else if N == 8 {
-			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom + 0.1
+			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom - 0.1
 		} else if N == 9 {
+			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom + 0.1
+		} else if N == 10 {
 			Tabs[Current].Page.set_zoom 1.0
 		}
 	}
@@ -1340,9 +1412,9 @@ object browser : gtk.window {
 		str Css = "body{background:" + L.Background + ";color:" + L.Text + ";font:15px sans-serif;margin:0;padding:40px clamp(20px,6vw,90px)}" +
 			"h1{font-size:30px;margin:0 0 24px}a{color:" + L.Text + ";text-decoration:none}" +
 			".cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}" +
-			".card{display:block;background:" + L.Card + ";border-radius:" + L.Radius.text + "px;padding:16px}.card:hover{background:" + L.Border + "}" +
+			".card{display:block;background:" + L.Card + ";border:1px solid " + L.Border + ";border-radius:" + L.Radius.text + "px;padding:16px}.card:hover{background:" + L.Border + "}" +
 			".sub{color:" + L.Subtext + ";font-size:13px;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
-			"button{background:" + L.Card + ";color:" + L.Text + ";border:0;border-radius:" + L.Radius.text + "px;padding:10px 16px;font:inherit;cursor:pointer}button:hover{background:" + L.Border + "}" +
+			"button{background:" + L.Card + ";color:" + L.Text + ";border:1px solid " + L.Border + ";border-radius:" + L.Radius.text + "px;padding:10px 16px;font:inherit;cursor:pointer}button:hover{background:" + L.Border + "}" +
 			".row{display:flex;align-items:center;gap:10px;margin-bottom:10px}.row .card{flex:1}"
 		str Body
 		if Own == "start" {
@@ -1374,12 +1446,43 @@ object browser : gtk.window {
 				Body += "<p class=sub style='white-space:normal;max-width:640px'>Kept locked, with a key from your desktop's keyring. Each is only ever offered to the site it was saved on.</p>"
 				Body += "<p><button onclick=\"post('import')\">Import from Firefox or Chrome (their exported CSV file)</button></p>"
 				for I in Vault.Logins.length {
+					if Vault.Logins[I].Deleted {
+						continue
+					}
 					str Who = Vault.Logins[I].User == "" ? "(no name)" : Vault.Logins[I].User
 					Body += "<div class=row><div class=card>" + html(shown_address(Vault.Logins[I].Site)) + "<div class=sub>" + html(Who) + "</div></div>" +
 						"<button onclick=\"post('copy " + I.text + "')\">Copy the password</button><button onclick=\"post('forget " + I.text + "')\">Remove</button></div>"
 				}
-				if Vault.Logins.length == 0 {
+				if Vault.saved_count == 0 {
 					Body += "<p class=sub>None saved yet: Cabweb asks as you sign in to a site.</p>"
+				}
+			}
+		} else if Own == "sync" {
+			Body = "<h1>Sync</h1>"
+			str Field = "style='background:" + L.Card + ";color:" + L.Text + ";border:1px solid " + L.Border + ";border-radius:" + L.Radius.text + "px;padding:10px 14px;font:inherit;width:min(520px,90%);margin:4px 0'"
+			if Private {
+				Body += "<p class=sub style='white-space:normal'>A private window never syncs.</p>"
+			} else if !Sync.on {
+				Body += "<p class=sub style='white-space:normal;max-width:680px'>Your bookmarks, history and saved passwords, the same on each of your computers, through your own cabweb-sync server. Everything is locked before it's sent, with a key that never leaves your computers: the server keeps only what it can't read.</p>"
+				if SyncSaid != "" {
+					Body += "<p style='color:" + L.Danger + "'>" + html(SyncSaid) + "</p>"
+				}
+				Body += "<h2 style='font-size:18px;margin:28px 0 8px'>The first computer</h2>" +
+					"<p class=sub style='white-space:normal'>On the server: <code>cabweb-sync new-account</code>, then <code>cabweb-sync serve</code>.</p>" +
+					"<input id=s placeholder='The server: myserver:8471' " + Field + "><br>" +
+					"<input id=t placeholder='The account token cabweb-sync new-account gave' " + Field + "><br>" +
+					"<p><button id=begin onclick=\"post('sync begin ' + JSON.stringify({s: document.getElementById('s').value, t: document.getElementById('t').value}))\">Turn sync on</button></p>" +
+					"<h2 style='font-size:18px;margin:28px 0 8px'>Another computer</h2>" +
+					"<p class=sub style='white-space:normal'>The sync code from the first computer's Sync page.</p>" +
+					"<input id=c placeholder='cabweb-sync:...' " + Field + "><br>" +
+					"<p><button id=join onclick=\"post('sync join ' + document.getElementById('c').value)\">Join</button></p>"
+			} else {
+				Body += "<div class=card style='max-width:640px'>Syncing with " + html(Sync.Server) + "<div class=sub style='white-space:normal'>" +
+					(Sync.Problem != "" ? html(Sync.Problem) : Sync.Syncs > 0 ? "Synced: all up to date" : "Not synced yet since Cabweb started") + "</div></div>" +
+					"<p><button onclick=\"post('sync now')\">Sync now</button> <button onclick=\"post('sync code')\">" + (ShowCode ? "Hide" : "Show") + " the sync code</button> <button onclick=\"post('sync stop')\">Stop syncing on this computer</button></p>"
+				if ShowCode {
+					Body += "<p class=sub style='white-space:normal;max-width:640px'>For your other computers' Sync page. It's the key to everything synced: keep it to yourself.</p>" +
+						"<div id=code class=card style='max-width:640px;word-break:break-all;font-family:monospace;user-select:all'>" + html(Sync.code) + "</div>"
 				}
 			}
 		} else if Own == "downloads" {

@@ -59,6 +59,14 @@ cabweb --private [ADDRESS]
     password or remove one there, and import passwords exported from
     Firefox or Chrome (their CSV file).
   - Private windows fill passwords in, but never save them.
+- **Sync.** Your bookmarks, history and saved passwords can be kept the
+  same on each of your computers, through a server of your own (see
+  below). Everything is locked before it's sent, with a sync key that
+  never leaves your computers, so the server keeps only what it can't
+  read. Cabweb syncs as it starts, every ten minutes, and a few seconds
+  after you add a bookmark or save a password. A bookmark or password you
+  remove is removed on your other computers too, and so is forgetting the
+  history. Private windows never sync.
 - **Downloads** go to your Downloads folder. Ctrl+J shows them, and the
   bar shows how far along each one is.
 - **Zoom**, from the menu.
@@ -74,12 +82,47 @@ Programs page shows them:
 | `home` | the home page (none: Cabweb's start page) |
 | `private_proxy` | a proxy for private windows' pages: `socks5://127.0.0.1:25344` (wireproxy's), or `socks5://127.0.0.1:9050` (Tor's) |
 
+## The sync server
+
+`cabweb-sync` is the server, also written in Cabby, and installed with
+Cabweb. Run it on a computer that's usually on (a home server, a
+Raspberry Pi):
+
+```
+cabweb-sync new-account      # an account, and its token: keep it for Cabweb
+cabweb-sync serve            # keeps things in ~/.local/share/cabweb-sync, on port 8471
+```
+
+To keep it running: `systemctl --user enable --now cabweb-sync`
+(`loginctl enable-linger` keeps it going while you're logged out).
+
+Then, in Cabweb, open the menu's **Sync** page:
+
+1. **On the first computer**, give the server's address
+   (`myserver:8471`) and the account's token, and press "Turn sync on".
+   Cabweb makes the sync key, keeps it in the keyring, and syncs.
+2. **On each other computer**, paste the first computer's sync code (on
+   its Sync page, under "Show the sync code") and press "Join". The code
+   holds the server's address, the token and the key, so treat it as you
+   would a password.
+
+How it works:
+- The server keeps one locked blob each for bookmarks, history and
+  passwords, with a version number. A computer sends a new version only
+  if it's replacing the newest. If another computer got there first,
+  Cabweb merges that one in and sends again.
+- Merging: for each bookmark and password, the most recent change wins.
+  History keeps the most visits and the latest visit.
+- The server knows each account only by its token's SHA-256.
+- It's plain HTTP unless you give it a certificate (`--cert`, `--key`).
+  On your own network, or over Tailscale, that's fine, since what's sent
+  is already locked. For the internet, give it a certificate, or put Caddy
+  in front of it. `--here` keeps it to the same computer.
+
 ## Coming next
 
 - **Filling in other forms**: addresses, names and the like.
-- **Syncing** bookmarks, history and settings with your own sync server,
-  written in Cabby. Everything is encrypted before it leaves your
-  computer, so the server never sees what it keeps.
+- **Syncing settings** as well (the search, the home page).
 - **A `use gui` version**, so it matches the rest of the suite underneath
   as well, and runs on a Mac with the Mac's own WebKit.
 

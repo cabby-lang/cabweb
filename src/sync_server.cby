@@ -1,0 +1,187 @@
+// sync_server.cby -- cabweb-sync: the server Cabweb keeps your bookmarks,
+// history and passwords in step through, on your own computers.
+//
+//	cabweb-sync new-account            an account, and its token, to give Cabweb
+//	cabweb-sync serve [--port N] [--here] [--folder DIR] [--cert FILE --key FILE]
+//
+// It never sees what it keeps: Cabweb locks each thing with a key of its
+// own (AES-256-GCM) before it's sent, and the key never leaves your
+// computers. What the server keeps is, for each account, a sealed blob for
+// each kind of thing, and its version:
+//
+//	GET  /v1/            200 if the token's an account's (Authorization: Bearer TOKEN)
+//	GET  /v1/c/NAME      {"version": 7, "data": "..."}; 404 if there's none yet
+//	PUT  /v1/c/NAME      {"version": 7, "data": "..."}: kept as version 8, if 7
+//	                     is still the newest (409, with the newest, if it isn't:
+//	                     another computer was first, so Cabweb merges and tries again)
+//
+// NAME is bookmarks, history or passwords. Accounts are folders under
+// ~/.local/share/cabweb-sync/accounts (or --folder), each named by its
+// token's SHA-256, so the tokens themselves are kept nowhere on the server.
+//
+// It's plain HTTP unless it's given a certificate (--cert, --key). On your
+// own network, or over Tailscale, that's fine: what's sent is sealed
+// already. For the internet, give it a certificate, or put Caddy in front.
+
+use networks
+use events
+use files
+use directories
+use secrets
+use hashes
+use json
+
+const long MOST = 64000000      // the largest blob kept (64 MB): history and passwords are far smaller
+
+object sync_server {
+	networks.web_server Web
+	str Folder
+
+	str account_folder const str &Token const {
+		return Folder + "/accounts/" + hashes.sha256(Token)
+	}
+
+	// the account of the request's token ("" if it isn't one)
+	str account {
+		str Auth = Web.header "Authorization"
+		if !Auth.starts_with("Bearer ") || Auth.length < 30 {
+			return ""
+		}
+		str Token = Auth[7 to Auth.length - 1]
+		str Where = account_folder Token
+		return directories.exists(Where) ? Where : ""
+	}
+
+	bool known_name const str &Name const {
+		return Name == "bookmarks" || Name == "history" || Name == "passwords"
+	}
+
+	void answer {
+		Web.add_header "Cache-Control", "no-store"
+		str Where = account
+		if Where == "" {
+			Web.send_status 401, "That isn't an account's token."
+			return
+		}
+		str P = Web.path
+		if P == "/v1/" || P == "/v1" {
+			json Ok = json.lookup
+			Ok["ok"] = true
+			Web.send_json Ok
+			return
+		}
+		if !P.starts_with("/v1/c/") {
+			Web.send_not_found
+			return
+		}
+		str Name = P[6 to P.length - 1]
+		if !known_name(Name) {
+			Web.send_not_found
+			return
+		}
+		str File = Where + "/" + Name + ".json"
+		if Web.method == "GET" {
+			if !files.exists(File) {
+				Web.send_not_found
+				return
+			}
+			Web.send 200, "application/json", files.read(File)
+		} else if Web.method == "PUT" {
+			str Body = Web.body
+			if Body.length > MOST || !json.can_read(Body) {
+				Web.send_status 400, "That isn't something to keep."
+				return
+			}
+			json Sent = json.read Body
+			long Was = Sent["version"].long_or(-1)
+			long Now = 0
+			if files.exists File {
+				json Kept = json.read files.read(File)
+				Now = Kept["version"].long_or 0
+			}
+			if Was != Now {
+				// (another computer was first: the newest, to merge with)
+				Web.send 409, "application/json", files.exists(File) ? files.read(File) : "{\"version\": 0, \"data\": \"\"}"
+				return
+			}
+			json Keep = json.lookup
+			Keep["version"] = Now + 1
+			Keep["data"] = Sent["data"].str_or ""
+			files.write File + ".new", Keep.text
+			files.rename File + ".new", File
+			json Answer = json.lookup
+			Answer["version"] = Now + 1
+			Web.send_json Answer
+		} else {
+			Web.send_status 405, "GET or PUT."
+		}
+	}
+
+	void serve long Port, bool Here, const str &Cert, const str &Key {
+		directories.make Folder + "/accounts"
+		if Cert != "" {
+			Web.set_certificate Cert, Key
+		}
+		Web.on_request answer
+		if Here {
+			Web.listen_here Port
+		} else {
+			Web.listen Port
+		}
+		println "cabweb-sync: keeping", Folder, "on port", Web.port, Cert != "" ? "(HTTPS)" : "(HTTP: sealed already)"
+		events.run
+	}
+
+	void new_account {
+		directories.make Folder + "/accounts"
+		str Token = secrets.random_text 43
+		directories.make account_folder(Token)
+		println "A new account. Its token, for Cabweb's Sync page:"
+		println ""
+		println "    " + Token
+		println ""
+		println "It isn't kept here (only its SHA-256 is), so keep it until Cabweb has it."
+	}
+}
+
+int main int Argc, str Argv[] {
+	sync_server S
+	S.Folder = directories.save_folder "cabweb-sync"
+	long Port = 8471
+	bool Here
+	str Cert
+	str Key
+	str What
+	long I = 1
+	while I < Argc {
+		str A = Argv[I].copy
+		if A == "--port" && I + 1 < Argc {
+			Port = Argv[I + 1].to_long
+			I += 1
+		} else if A == "--folder" && I + 1 < Argc {
+			S.Folder = Argv[I + 1].copy
+			I += 1
+		} else if A == "--cert" && I + 1 < Argc {
+			Cert = Argv[I + 1].copy
+			I += 1
+		} else if A == "--key" && I + 1 < Argc {
+			Key = Argv[I + 1].copy
+			I += 1
+		} else if A == "--here" {
+			Here = true
+		} else {
+			What = A
+		}
+		I += 1
+	}
+	if What == "serve" {
+		S.serve Port, Here, Cert, Key
+	} else if What == "new-account" {
+		S.new_account
+	} else {
+		println "cabweb-sync new-account: an account, and its token, to give Cabweb"
+		println "cabweb-sync serve [--port N] [--here] [--folder DIR] [--cert FILE --key FILE]: keeps them (port 8471)"
+		return What == "" || What == "--help" || What == "-h" ? 0 : 1
+	}
+	return 0
+}
