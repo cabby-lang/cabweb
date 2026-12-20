@@ -158,6 +158,7 @@ object browser : gtk.window {
 		Bar.on_click clicked
 		Bar.on_mouse_move moved
 		Bar.on_key keyed
+		on_focus focused
 		Bar.set_description "Cabweb's tabs, address and buttons"
 		web.on_download downloaded
 		add_shortcut "ctrl+l", edit_address
@@ -1065,9 +1066,23 @@ object browser : gtk.window {
 		return W
 	}
 
+	// a card, its edge lit while the window has the keys (as Cabpatch's
+	// border would be round the whole window, which it draws none of:
+	// CabRider's cards are lit so), plain without. (With the look's cards
+	// off, one window, none is lit: the window's tile shows it.)
 	void card double Y, double H {
+		bool Lit = has_focus && gtk.look_value("cards") != "0"
+		double Wide = Lit ? 2.0 : 1.0
+		double W = (double)Bar.width
+		Bar.set_color Lit ? accent : "@border"
+		Bar.fill_round_rectangle 0.0, Y, W, H, gtk.look.CardRadius
 		Bar.set_color "@card"
-		Bar.fill_round_rectangle 0.0, Y, (double)Bar.width, H, gtk.look.CardRadius
+		Bar.fill_round_rectangle Wide, Y + Wide, W - 2.0 * Wide, H - 2.0 * Wide, gtk.look.CardRadius - Wide
+	}
+
+	// the window got the keys, or lost them: the cards' edges
+	void focused {
+		Bar.redraw
 	}
 
 	void draw_bar {

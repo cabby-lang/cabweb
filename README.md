@@ -155,5 +155,4 @@ sudo make install
 ```
 
 The program is the same; only `use gtk` becomes `use gui` (the Makefile
-makes those copies of the sources in `build/gui`). Not there yet in gui
-windows: a page's right-click menu, and its `prompt` questions.
+makes those copies of the sources in `build/gui`).
