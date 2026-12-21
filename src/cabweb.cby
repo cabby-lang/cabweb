@@ -139,7 +139,7 @@ object browser : gtk.window {
 		set_title "Cabweb"
 		set_margin 10
 		set_size 1280, 820
-		set_background "@background"
+		see_through
 		Search = settings.get "cabweb", "search", "https://duckduckgo.com/?q="
 		HomePage = settings.get "cabweb", "home", ""
 		web.set_storage "cabweb"
@@ -1101,8 +1101,19 @@ object browser : gtk.window {
 		Bar.fill_round_rectangle Wide, Y + Wide, W - 2.0 * Wide, H - 2.0 * Wide, gtk.look.CardRadius - Wide
 	}
 
-	// the window got the keys, or lost them: the cards' edges
+	// the window's own background: nothing (the desktop through the gaps
+	// between its cards) while the look has cards apart, as cabbar's and
+	// CabRider's; the look's background otherwise (the minimal style's one window)
+	void see_through {
+		set_background gtk.look_value("cards") != "0" ? "transparent" : "@background"
+		// (text the look's, too: with nothing behind it, GTK would guess white)
+		set_text_color "@text"
+	}
+
+	// the window got the keys, or lost them: the cards' edges (and the look
+	// may have changed since: cards or not)
 	void focused {
+		see_through
 		Bar.redraw
 	}
 
