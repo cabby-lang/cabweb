@@ -84,6 +84,7 @@ Programs page shows them:
 | `search` | the start of a search address: `https://duckduckgo.com/?q=` |
 | `home` | the home page (none: Cabweb's start page) |
 | `private_proxy` | a proxy for private windows' pages: `socks5://127.0.0.1:25344` (wireproxy's), or `socks5://127.0.0.1:9050` (Tor's) |
+| `cookies_from_other_sites` | `yes` lets a site shown inside another page keep cookies, for sites that say "This browser isn't supported... allow cookies" without them (claude.ai's previews); `no` (the usual) keeps them apart from trackers |
 
 ## The sync server
 

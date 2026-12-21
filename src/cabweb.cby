@@ -149,6 +149,10 @@ object browser : gtk.window {
 		} else {
 			Session = web.usual_session
 		}
+		// (cookies to sites shown inside another page: kept apart from
+		// trackers unless the settings say "cookies_from_other_sites yes",
+		// for sites that won't work without them)
+		Session.allow_other_sites_cookies settings.get("cabweb", "cookies_from_other_sites", "no") == "yes"
 		Places.open directories.save_folder("cabweb")
 		Vault.open directories.save_folder("cabweb")
 		if !Private {
