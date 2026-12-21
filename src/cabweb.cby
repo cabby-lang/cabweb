@@ -217,6 +217,7 @@ object browser : gtk.window {
 		Tabs[I].Page.on_ask asked
 		Tabs[I].Page.on_message heard
 		Tabs[I].Page.add_script sign_in_script
+		light_page I
 		return I
 	}
 
@@ -1114,10 +1115,20 @@ object browser : gtk.window {
 		set_text_color "@text"
 	}
 
+	// a tab's page's card: its edge lit, as the bar's cards', while the
+	// window has the keys (and the look has cards apart)
+	void light_page long I {
+		bool Lit = has_focus && gtk.look_value("cards") != "0"
+		Tabs[I].Page.set_edge Lit ? accent : "@border", Lit ? 2 : 1
+	}
+
 	// the window got the keys, or lost them: the cards' edges (and the look
 	// may have changed since: cards or not)
 	void focused {
 		see_through
+		for I in Tabs.length {
+			light_page I
+		}
 		Bar.redraw
 	}
 
@@ -1224,7 +1235,9 @@ object browser : gtk.window {
 		bool Typing = Editing == "address"
 		Bar.set_color "@field"
 		Bar.fill_round_rectangle FieldX, Y + 6.0, FieldW, 38.0, gtk.look.Radius
-		Bar.set_color Typing ? accent : "@border"
+		// (its edge the same while it's typed in: the cursor and what's
+		// selected say so, and a lit one clashed with the card's)
+		Bar.set_color "@border"
 		Bar.set_line_width 2.0
 		Bar.round_rectangle FieldX + 1.0, Y + 7.0, FieldW - 2.0, 36.0, gtk.look.Radius
 		zone FieldX, Y + 6.0, FieldW - 40.0, 38.0, "address", 0
