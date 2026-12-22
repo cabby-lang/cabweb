@@ -81,6 +81,9 @@ object vault {
 			return
 		}
 		json J = json.read secrets.unlock_with_key(Locked, Key)
+		// (a vault, or a sync, from before a list was kept has none of it:
+		// an empty one)
+		filled_in J
 		for L in J["logins"] {
 			Logins.add login{.Site = L["site"].str_or(""), .User = L["user"].str_or(""), .Password = L["password"].str_or(""), .Modified = L["modified"].long_or(0), .Deleted = L["deleted"].bool_or(false)}
 		}
@@ -102,6 +105,16 @@ object vault {
 		json J = as_json
 		files.write Path + ".new", secrets.lock_with_key(J.text, Key)
 		files.rename Path + ".new", Path
+	}
+
+	// the lists a vault has, any it hasn't (an older Cabweb's) empty
+	void filled_in json &J {
+		list str Lists = {"logins", "never", "details"}
+		for Name in Lists {
+			if !J.has(Name) {
+				J[Name] = json.list
+			}
+		}
 	}
 
 	// everything in it, as JSON (to keep, or to sync)
@@ -138,7 +151,9 @@ object vault {
 
 	// another computer's merged in: for each login, the one changed last
 	// wins; never-for sites from both
-	void merge const json &Theirs {
+	void merge const json &Given {
+		json Theirs = Given.copy
+		filled_in Theirs
 		for L in Theirs["logins"] {
 			str Site = L["site"].str_or ""
 			str User = L["user"].str_or ""
