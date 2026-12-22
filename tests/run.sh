@@ -137,6 +137,14 @@ check "typed not an address" "0" "$(sql "SELECT count(*) FROM history WHERE addr
 run switcher "wait 2000; shortcut ctrl+t; wait 500; key escape; wait 200; shortcut ctrl+tab; wait 300; key d; key e; key m; wait 200; key enter; wait 500; shortcut ctrl+shift+a; wait 200; key escape; wait 300" "$SITE/demo.html"
 check "switcher" "0" "$(grep -c -i 'panic' "$TMP/switcher.out")"
 
+# a download: saved once in Downloads, the strip under the bar shows it
+# (and the same address again while it's coming isn't fetched twice)
+rm -rf "$HOMEDIR/Downloads"
+run download "wait 2500; shot ${SHOTS:-$TMP}/shelf.png; wait 200" "$SITE/song.bin"
+check "downloaded" "300000" "$(stat -c %s "$HOMEDIR/Downloads/song.bin" 2>/dev/null)"
+check "downloaded once" "1" "$(ls "$HOMEDIR/Downloads" 2>/dev/null | wc -l | tr -d ' ')"
+check "download: nothing panics" "0" "$(grep -c -i 'panic' "$TMP/download.out")"
+
 # a private window keeps no history
 run private "wait 3000" --private "$SITE/two.html"
 check "private: nothing kept" "0" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/two.html'")"
