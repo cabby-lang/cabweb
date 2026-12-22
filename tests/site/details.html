@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Delivery</title></head>
+<body style="font:16px sans-serif;padding:40px">
+<form id="f" action="welcome.html" method="get">
+<label>Full name <input id="name" name="fullname" autocomplete="name"></label>
+<label>Email <input id="email" type="email" name="email"></label>
+<label>Street address <input id="street" name="address1"></label>
+<label>Suburb <input id="city" name="suburb"></label>
+<label>State <select id="state" name="state"><option value="">Choose</option><option value="nsw">New South Wales</option><option value="vic">Victoria</option></select></label>
+<label>Postcode <input id="postcode" name="postcode"></label>
+<button type="submit">Send</button>
+</form>
+<script>
+// with ?auto, it fills itself in and sends, as a person would
+if (location.search == '?auto') {
+	setTimeout(() => {
+		document.getElementById('name').value = 'Thomas Whalan';
+		document.getElementById('email').value = 'tom@example.com';
+		document.getElementById('street').value = '12 Smith Street';
+		document.getElementById('city').value = 'Newtown';
+		document.getElementById('state').value = 'nsw';
+		document.getElementById('postcode').value = '2042';
+		document.getElementById('f').requestSubmit();
+	}, 1200);
+}
+// filled in by Cabweb: it says so in its title
+document.getElementById('postcode').addEventListener('input', () => {
+	const v = id => document.getElementById(id).value;
+	const s = document.getElementById('state');
+	document.title = 'filled ' + [v('name'), v('email'), v('street'), v('city'), s.options[s.selectedIndex].text, v('postcode')].join('|');
+});
+</script>
+</body></html>

@@ -150,6 +150,14 @@ if [[ $HAVE_KEYRING == 1 ]]; then
 	check "vault locked" "no" "$(grep -c 's3cret' "$HOMEDIR/.local/share/cabweb/vault" > /dev/null && echo yes || echo no)"
 	run fill "wait 3000; press 1 30 140; wait 1000" "$SITE/signin.html"
 	check "filled" "filled alice s3cret!" "$(sql "SELECT title FROM history WHERE address = '$SITE/signin.html'")"
+	# a delivery form sent: Cabweb asks whether to keep the details ("Keep
+	# them", the first chip); then, on the form again, "Fill in: Thomas
+	# Whalan · 12 Smith Street" fills each box, the state chosen from its
+	# list, and the page says so in its title
+	run details "wait 5000; press 1 30 140; wait 500" "$SITE/details.html?auto"
+	check "details locked" "no" "$(grep -c 'Smith' "$HOMEDIR/.local/share/cabweb/vault" > /dev/null && echo yes || echo no)"
+	run fill-details "wait 3000; press 1 30 140; wait 1000" "$SITE/details.html"
+	check "details filled" "filled Thomas Whalan|tom@example.com|12 Smith Street|Newtown|New South Wales|2042" "$(sql "SELECT title FROM history WHERE address = '$SITE/details.html'")"
 else
 	echo "(signing in skipped: no gnome-keyring that starts here, to test with)"
 fi
