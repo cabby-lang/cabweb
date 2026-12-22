@@ -34,11 +34,16 @@ adb exec-out screencap -p > shots/android-open.png
 echo "--- Cabweb as it opens"
 python3 "$LOOK" shots/android-open.png || true
 words
-# a site, typed into the address bar (Ctrl+L, as on a computer: the
-# emulator's keyboard is a hardware one), then Enter
-adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_L 2>/dev/null || true
-sleep 2
+# a site, typed into the address bar: touched (where it is on a Pixel 6,
+# the middle of the bar), as a person would, which brings the keyboard;
+# then Enter
+adb shell input tap ${TAP_ADDRESS:-540 225}
+sleep 3
+echo "--- the address bar touched"
+adb exec-out screencap -p > shots/android-typing.png
+python3 "$LOOK" shots/android-typing.png | head -14 || true
 adb shell input text "example.com"
+sleep 1
 adb shell input keyevent KEYCODE_ENTER
 sleep 12
 adb exec-out screencap -p > shots/android-site.png
