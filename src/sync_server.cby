@@ -16,7 +16,8 @@
 //	                     is still the newest (409, with the newest, if it isn't:
 //	                     another computer was first, so Cabweb merges and tries again)
 //
-// NAME is bookmarks, history or passwords. Accounts are folders under
+// NAME is bookmarks, history or passwords (or cabmail, CabMail's accounts,
+// or cablife, CabLife's calendar). Accounts are folders under
 // ~/.local/share/cabweb-sync/accounts (or --folder), each named by its
 // token's SHA-256, so the tokens themselves are kept nowhere on the server.
 //
@@ -55,9 +56,10 @@ object sync_server {
 		return directories.exists(Where) ? Where : ""
 	}
 
-	// (what it keeps: Cabweb's three, and CabMail's accounts, locked the same way)
+	// (what it keeps: Cabweb's three, CabMail's accounts and CabLife's
+	// calendar, locked the same way)
 	bool known_name const str &Name const {
-		return Name == "bookmarks" || Name == "history" || Name == "passwords" || Name == "cabmail"
+		return Name == "bookmarks" || Name == "history" || Name == "passwords" || Name == "cabmail" || Name == "cablife"
 	}
 
 	void answer {
