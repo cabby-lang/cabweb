@@ -3,7 +3,8 @@ CABBY ?= cabby
 PREFIX ?= /usr/local
 # its windows: gtk's (pages drawn by WebKitGTK), or gui's (pages drawn by
 # WPE WebKit 2.52 or later, and shown by Cabby's own gui: Arch has it,
-# Debian 13 not yet). `make WINDOWS=gui`
+# Debian 13 not yet). `make WINDOWS=gui`. `make apk`: an Android app, gui's
+# windows with the phone's own WebView
 WINDOWS ?= gtk
 
 ifeq ($(WINDOWS),gui)
@@ -32,6 +33,12 @@ build/windows-$(WINDOWS):
 build/gui/%.cby: src/%.cby
 	mkdir -p build/gui
 	sed 's/^use gtk$$/use gui/; s/gtk\./gui./g' $< > $@
+
+# Cabweb as an Android app (gui's windows, its pages the phone's own
+# WebView): cabweb.apk (Cabby's android/README.md says what that needs)
+GUI_SOURCES := $(patsubst src/%,build/gui/%,$(wildcard src/*.cby))
+apk: $(GUI_SOURCES)
+	$(CABBY) -c build/gui/cabweb.cby --android --app-name Cabweb --app-id org.cabby.cabweb -o cabweb.apk
 
 cabweb-sync: src/sync_server.cby $(shell command -v $(CABBY))
 	$(CABBY) -c src/sync_server.cby -o cabweb-sync
@@ -74,4 +81,4 @@ uninstall:
 clean:
 	rm -rf cabweb cabweb-sync build
 
-.PHONY: all check test install install-server uninstall clean
+.PHONY: all apk check test install install-server uninstall clean

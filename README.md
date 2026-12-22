@@ -215,3 +215,23 @@ sudo make install
 
 The program is the same; only `use gtk` becomes `use gui` (the Makefile
 makes those copies of the sources in `build/gui`).
+
+### On Android
+
+`make apk` makes `cabweb.apk`, Cabweb as an Android app: gui's windows,
+with its pages shown by the phone's own WebView, which Cabby lays over the
+window. It needs Cabby 1.113.0 or newer, with its runtime built for
+Android (`make android` in Cabby's folder; Cabby's `android/README.md`
+says what that needs). Then put it on the phone with `adb install -r
+cabweb.apk`, or copy it there and open it.
+
+```
+make apk
+```
+
+On a phone the tab pictures, the passwords and the sync work as on a
+computer. A private window shares the phone's cookies with the others
+(Android keeps one store of them for an app), its proxy isn't used, and
+the VPN card has nothing to turn on (there's no NetworkManager).
+CI builds it and runs it in Android's emulator, with a site typed into
+the address bar.
