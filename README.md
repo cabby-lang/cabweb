@@ -230,7 +230,9 @@ make apk
 ```
 
 On a phone the tab pictures, the passwords and the sync work as on a
-computer. A private window shares the phone's cookies with the others
+computer. The bar fits a narrow window: home, how pages reach you and
+(narrower still) forward give their room to the address, and the
+downloads' button shows only while there are any. A private window shares the phone's cookies with the others
 (Android keeps one store of them for an app), its proxy isn't used, and
 the VPN card has nothing to turn on (there's no NetworkManager).
 CI builds it and runs it in Android's emulator, with a site typed into

@@ -42,7 +42,7 @@ words
 # then Enter
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
 sleep 1
-adb shell input tap ${TAP_ADDRESS:-540 225}
+adb shell input tap ${TAP_ADDRESS:-600 225}
 sleep 3
 echo "--- the address bar touched"
 adb exec-out screencap -p > shots/android-typing.png
