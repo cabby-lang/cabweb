@@ -49,6 +49,7 @@ use local sync
 use time
 use json
 use secrets
+use bytes
 
 const double GAP = 10.0
 const double TABS_H = 48.0
@@ -384,7 +385,69 @@ object browser : gtk.window {
 			Places.visited A, Tabs[I].Page.title
 			Tabs[I].Recorded = A.copy
 		}
+		// (the site's icon, kept: it often comes a moment after the page)
+		keep_icons
+		after time.seconds(2), keep_icons
 		Bar.redraw
+	}
+
+	// ---- sites' icons: each kept once, by its host, as a PNG, shown by
+	// its bookmarks and its tab (a star, or a square, where there's none)
+
+	str icons_folder const {
+		return directories.save_folder("cabweb") + "/icons"
+	}
+
+	// where a site's icon is kept: "github.com.png" ("" for Cabweb's own pages)
+	str icon_file const str &Address const {
+		str O = origin_of Address
+		long Slash = O.find "//"
+		if Slash < 0 {
+			return ""
+		}
+		str Host = O[Slash + 2 to].replace(":", "_").replace "/", "_"
+		return Host.length > 0 ? icons_folder + "/" + Host + ".png" : ""
+	}
+
+	// the icon kept for an address, if there is one ("" if not)
+	str icon_for const str &Address const {
+		str F = icon_file Address
+		return F.length > 0 && files.exists(F) ? F : ""
+	}
+
+	// each tab's site's icon kept, if it has one and it isn't kept yet
+	// (never from a private window: what you visit there leaves nothing)
+	void keep_icons {
+		if Private {
+			return
+		}
+		directories.make icons_folder
+		bool Any = false
+		for I in Tabs.length {
+			str A = Tabs[I].Page.address
+			if Tabs[I].Own != "" || !(A.starts_with("http://") || A.starts_with("https://")) {
+				continue
+			}
+			str F = icon_file A
+			if F.length > 0 && !files.exists(F) && Tabs[I].Page.save_icon(F) {
+				Any = true
+			}
+		}
+		if Any {
+			Bar.redraw
+			if Switching {
+				Switcher.redraw
+			}
+		}
+	}
+
+	// an icon as a page can show it: a data address ("" if there's none)
+	str icon_data const str &Address const {
+		str F = icon_for Address
+		if F.length == 0 {
+			return ""
+		}
+		return "data:image/png;base64," + files.read_bytes(F).base64
 	}
 
 	// a page that opened another (a link to a new tab, a sign-in's pop-up):
@@ -504,7 +567,15 @@ object browser : gtk.window {
 			ShowCode = false
 			show_own "sync"
 		}
-		if M.starts_with "remove " {
+		if M.starts_with "rename " {
+			str Text = M[7 to M.length - 1]
+			if json.can_read Text {
+				json J = json.read Text
+				Places.rename_bookmark J["a"].str_or(""), J["t"].str_or("")
+				sync_soon
+				Bar.redraw
+			}
+		} else if M.starts_with "remove " {
 			str Address = M[7 to M.length - 1]
 			Places.remove_bookmark Address
 			sync_soon
@@ -1417,6 +1488,8 @@ object browser : gtk.window {
 				Switcher.set_color Ink
 				Switcher.set_line_width 2.0
 				Switcher.arc X + 20.0, Y + 22.0, 6.0, 0.0, 6.2832 * Tabs[I].Page.progress
+			} else if icon_for(Tabs[I].Page.address) != "" && Tabs[I].Own == "" {
+				Switcher.image_fitted X + 12.0, Y + 14.0, 16.0, 16.0, icon_for(Tabs[I].Page.address)
 			} else {
 				Switcher.set_color On ? "@on_accent/40" : "@subtext/50"
 				Switcher.fill_round_rectangle X + 14.0, Y + 16.0, 12.0, 12.0, 3.0
@@ -1484,12 +1557,21 @@ object browser : gtk.window {
 
 	// a rounded chip with text (and an icon): its width
 	double chip double X, double Y, const str &Text, const str &Path, const str &What, long N, const str &Fill, const str &Ink {
+		return chip_with X, Y, Text, Path, "", What, N, Fill, Ink
+	}
+
+	// a chip with a picture (a site's icon), in place of the drawn icon
+	// when there is one
+	double chip_with double X, double Y, const str &Text, const str &Path, const str &Picture, const str &What, long N, const str &Fill, const str &Ink {
 		Bar.set_font "Sans 13"
-		double W = Bar.text_width(Text) + 24.0 + (Path != "" ? 24.0 : 0.0)
+		double W = Bar.text_width(Text) + 24.0 + (Path != "" || Picture != "" ? 24.0 : 0.0)
 		Bar.set_color hovered(X, Y) && Fill == "@field" ? "@border" : Fill
 		Bar.fill_round_rectangle X, Y, W, 32.0, gtk.look.Radius
 		double TextX = X + 12.0
-		if Path != "" {
+		if Picture != "" {
+			Bar.image_fitted X + 9.0, Y + 7.0, 18.0, 18.0, Picture
+			TextX += 22.0
+		} else if Path != "" {
 			Bar.set_color Ink
 			Bar.set_line_width 2.0
 			Bar.path X + 8.0, Y + 6.0, 0.8333, Path
@@ -1585,6 +1667,8 @@ object browser : gtk.window {
 				Bar.set_color Ink
 				Bar.set_line_width 2.0
 				Bar.arc X + 16.0, 24.0, 6.0, 0.0, 6.2832 * Tabs[I].Page.progress
+			} else if icon_for(Tabs[I].Page.address) != "" && Tabs[I].Own == "" {
+				Bar.image_fitted X + 8.0, 16.0, 16.0, 16.0, icon_for(Tabs[I].Page.address)
 			} else {
 				Bar.set_color On ? "@on_accent/40" : "@subtext/50"
 				Bar.fill_round_rectangle X + 10.0, 18.0, 12.0, 12.0, 3.0
@@ -1910,7 +1994,7 @@ object browser : gtk.window {
 			if X > (double)Bar.width - 160.0 {
 				break
 			}
-			X += chip(X, ChipY, T, I_STAR, "bookmark", I, "@field", "@text") + 6.0
+			X += chip_with(X, ChipY, T, I_STAR, icon_for(B[I].Address), "bookmark", I, "@field", "@text") + 6.0
 		}
 	}
 
@@ -1991,9 +2075,17 @@ object browser : gtk.window {
 			}
 			Body += "</div>"
 		} else if Own == "bookmarks" {
-			Body = "<h1>Bookmarks</h1>"
+			Body = "<h1>Bookmarks</h1><p class=sub style='white-space:normal'>Click a name to change it; Enter keeps it.</p>"
+			str Field = "style='background:transparent;color:" + L.Text + ";border:1px solid transparent;border-radius:" + L.Radius.text + "px;padding:4px 6px;font:inherit;font-weight:600;width:min(520px,60vw)' onfocus=\"this.style.borderColor='" + L.Border + "'\" onblur=\"this.style.borderColor='transparent'\""
 			for P in Places.bookmarks {
-				Body += "<div class=row>" + card_html(P) + "<button onclick=\"post('remove " + html(P.Address) + "')\">Remove</button></div>"
+				str T = P.Title == "" ? shown_address(P.Address) : P.Title
+				str Icon = icon_data P.Address
+				str Pic = Icon != "" ? "<img src='" + Icon + "' width=18 height=18 style='vertical-align:middle;margin-right:8px'>" : ""
+				// (the name, a box: changed and kept as Enter's pressed, or the box is left)
+				str Send = "post('rename ' + JSON.stringify({a: " + html(json_string(P.Address)) + ", t: this.value}))"
+				Body += "<div class=row><div class=card>" + Pic + "<input value=\"" + html(T) + "\" " + Field + " onkeydown=\"if (event.key == 'Enter') this.blur()\" onchange=\"" + Send + "\">" +
+					"<div class=sub><a href=\"" + html(P.Address) + "\">" + html(shown_address(P.Address)) + "</a></div></div>" +
+					"<button onclick=\"post('remove " + html(P.Address) + "')\">Remove</button></div>"
 			}
 		} else if Own == "history" {
 			Body = "<h1>History</h1><p><button onclick=\"post('forget history')\">Forget the history</button></p><div class=cards>"
@@ -2096,8 +2188,16 @@ object browser : gtk.window {
 
 	str card_html const place &P {
 		str T = P.Title == "" ? shown_address(P.Address) : P.Title
-		return "<a class=card href=\"" + html(P.Address) + "\">" + html(T) + "<div class=sub>" + html(shown_address(P.Address)) + "</div></a>"
+		str Icon = icon_data P.Address
+		str Pic = Icon != "" ? "<img src='" + Icon + "' width=16 height=16 style='vertical-align:-2px;margin-right:8px'>" : ""
+		return "<a class=card href=\"" + html(P.Address) + "\">" + Pic + html(T) + "<div class=sub>" + html(shown_address(P.Address)) + "</div></a>"
 	}
+}
+
+// text as a JavaScript (JSON) string, quotes and all
+str json_string const str &Text {
+	json J = Text.copy
+	return J.text
 }
 
 // text made safe in HTML

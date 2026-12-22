@@ -68,6 +68,15 @@ object places {
 		Db.run_with "INSERT INTO bookmarks (title, address, modified, deleted) VALUES (?, ?, ?, 0) ON CONFLICT(address) DO UPDATE SET title = excluded.title, modified = excluded.modified, deleted = 0", {Title.copy, Address.copy, now_ms.text}
 	}
 
+	// a bookmark's name, as you'd have it ("" again: the page's own title
+	// isn't known here, so it's left as it was)
+	void rename_bookmark const str &Address, const str &Title {
+		if Title.trim.length == 0 {
+			return
+		}
+		Db.run_with "UPDATE bookmarks SET title = ?, modified = ? WHERE address = ? AND deleted = 0", {Title.trim, now_ms.text, Address.copy}
+	}
+
 	// (kept, marked removed, for syncing)
 	void remove_bookmark const str &Address {
 		Db.run_with "UPDATE bookmarks SET deleted = 1, modified = ? WHERE address = ?", {now_ms.text, Address.copy}
