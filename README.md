@@ -15,10 +15,19 @@ cabweb --private [ADDRESS]
 
 ## What it has
 
-- **Tabs.** Ctrl+T opens a new tab and Ctrl+W closes one. Ctrl+Tab goes to
-  the next tab, and Ctrl+1 to Ctrl+9 to that tab. A link that wants a new
-  tab gets one. A tab shows when its page is loading, and a red dot when
-  it's using the screen, the camera or the microphone.
+- **Tabs.** There's no strip of them, so the page has the room: the
+  button at the start of the address card says how many there are, with
+  a dot when one in the background wants you (it opened there and you
+  haven't looked, or it asks something). Click it, or press Ctrl+Tab
+  (or Ctrl+Shift+A), for the switcher: a card for each tab, as the
+  launcher has, with what it's doing (loading, a red dot when it's using
+  the screen, the camera or the microphone). Type to find one by its
+  title or address; the arrow keys or Ctrl+Tab move, Enter goes there,
+  Delete or Ctrl+W closes the one chosen, Escape goes back. Ctrl+Tab then
+  Enter goes back and forth between the last two. Ctrl+T opens a new tab,
+  Ctrl+W closes one, and Ctrl+1 to Ctrl+9 go to that tab. A link that
+  wants a new tab gets one. With `tab_strip yes` in the settings, the
+  strip of tabs is back, as before.
 - **Getting around.** Back, forward, reload and home. In the address bar
   (Ctrl+L) you can type an address, or words to search for (DuckDuckGo
   unless you choose another search). As you type, it suggests your
@@ -93,6 +102,7 @@ Programs page shows them:
 | `search` | the start of a search address: `https://duckduckgo.com/?q=` |
 | `home` | the home page (none: Cabweb's start page) |
 | `private_proxy` | a proxy for private windows' pages: `socks5://127.0.0.1:25344` (wireproxy's), or `socks5://127.0.0.1:9050` (Tor's) |
+| `tab_strip` | `yes` shows the tabs as a strip along the top, as most browsers do; `no` (the usual) leaves the page that room, the tabs in the switcher |
 | `cookies_from_other_sites` | `yes` lets a site shown inside another page keep cookies, for sites that say "This browser isn't supported... allow cookies" without them (claude.ai's previews); `no` (the usual) keeps them apart from trackers |
 
 ## The sync server
