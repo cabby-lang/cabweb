@@ -79,7 +79,7 @@ in_keyring() {
 
 # cabweb run with a script: run NAME SCRIPT [ARGUMENTS...]. With XDO set,
 # its xdotool commands run after XDO_WAIT seconds (3): a person's clicks
-# and typing ("xdotool mousemove 400 500 click 1; xdotool type hello"),
+# and typing ("xdotool mousemove 400 442 click 1; xdotool type hello"),
 # which a page takes as theirs, as it doesn't a script's (WebKit lets a
 # click open a pop-up)
 XDO=""
@@ -132,23 +132,28 @@ check "visited again" "2" "$(sql "SELECT visits FROM history WHERE address = '$S
 run typed "wait 1500; key t; key w; key o; key .; key h; key t; key m; key l; key enter; wait 1500" "$SITE/demo.html"
 check "typed not an address" "0" "$(sql "SELECT count(*) FROM history WHERE address LIKE '%two.html%'")"
 
+# the tabs, with no strip of them: Ctrl+Tab opens the switcher, the tab
+# before chosen; typing finds one; Enter goes to it (and nothing panics)
+run switcher "wait 2000; shortcut ctrl+t; wait 500; key escape; wait 200; shortcut ctrl+tab; wait 300; key d; key e; key m; wait 200; key enter; wait 500; shortcut ctrl+shift+a; wait 200; key escape; wait 300" "$SITE/demo.html"
+check "switcher" "0" "$(grep -c -i 'panic' "$TMP/switcher.out")"
+
 # a private window keeps no history
 run private "wait 3000" --private "$SITE/two.html"
 check "private: nothing kept" "0" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/two.html'")"
 
 # a page asking where you are: Cabweb asks you; "Don't allow" (the first
 # chip in the bar's third card), and the page hears no
-run asking "wait 3000; press 1 30 140; wait 1500" "$SITE/where.html"
+run asking "wait 3000; press 1 30 82; wait 1500" "$SITE/where.html"
 check "refused" "refused" "$(sql "SELECT title FROM history WHERE address = '$SITE/where.html'")"
 
 # signing in: Cabweb asks whether to save the password ("Save" is the
 # first chip in the third card); then, on the form again, "Sign in as
 # alice" fills it in, and the page says so in its title
 if [[ $HAVE_KEYRING == 1 ]]; then
-	run signin "wait 5000; press 1 30 140; wait 500" "$SITE/signin.html?auto"
+	run signin "wait 5000; press 1 30 82; wait 500" "$SITE/signin.html?auto"
 	check "vault kept" "yes" "$([[ -s $HOMEDIR/.local/share/cabweb/vault ]] && echo yes || echo no)"
 	check "vault locked" "no" "$(grep -c 's3cret' "$HOMEDIR/.local/share/cabweb/vault" > /dev/null && echo yes || echo no)"
-	run fill "wait 3000; press 1 30 140; wait 1000" "$SITE/signin.html"
+	run fill "wait 3000; press 1 30 82; wait 1000" "$SITE/signin.html"
 	check "filled" "filled alice s3cret!" "$(sql "SELECT title FROM history WHERE address = '$SITE/signin.html'")"
 	# a delivery form sent: Cabweb asks whether to keep the details ("Keep
 	# them", the first chip); then, on the form again, "Fill in: Thomas
@@ -166,7 +171,7 @@ fi
 # still linked to the page that opened it, which it answers before closing
 # itself; the page hears it
 if [[ $CLICKS == 1 ]]; then
-	XDO="xdotool mousemove 400 500 click 1" run popup "wait 6000" "$SITE/opener.html"
+	XDO="xdotool mousemove 400 442 click 1" run popup "wait 6000" "$SITE/opener.html"
 	check "pop-up answered" "answered: signed in" "$(sql "SELECT title FROM history WHERE address = '$SITE/opener.html'")"
 	check "pop-up's tab" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/popup.html'")"
 else
@@ -200,12 +205,12 @@ if [[ $HAVE_KEYRING == 1 && -x "$SYNCER" ]] && command -v cabby > /dev/null; the
 	done
 	HOMEDIR=$FIRST
 	run sync1 "wait 3000; shortcut ctrl+d; wait 6000" "$SITE/demo.html"
-	run sync2 "wait 5000; press 1 30 140; wait 4000" "$SITE/signin.html?auto"
+	run sync2 "wait 5000; press 1 30 82; wait 4000" "$SITE/signin.html?auto"
 	HOMEDIR=$SECOND
 	run sync3 "wait 4000" "$SITE/two.html"
 	check "synced: bookmark" "$SITE/demo.html" "$(sql 'SELECT address FROM bookmarks WHERE deleted = 0')"
 	check "synced: history" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/demo.html'")"
-	run sync4 "wait 3000; press 1 30 140; wait 1500" "$SITE/signin.html"
+	run sync4 "wait 3000; press 1 30 82; wait 1500" "$SITE/signin.html"
 	check "synced: password" "filled alice s3cret!" "$(sql "SELECT title FROM history WHERE address = '$SITE/signin.html'")"
 	run sync5 "wait 3000; shortcut ctrl+d; wait 6000" "$SITE/demo.html"
 	HOMEDIR=$FIRST
@@ -220,8 +225,8 @@ if [[ $HAVE_KEYRING == 1 && -x "$SYNCER" ]] && command -v cabby > /dev/null; the
 		HOMEDIR=$TMP/third
 		mkdir -p "$HOMEDIR"
 		# (pasted, as a person would: xdotool's typing drops letters)
-		XDO="printf %s '$CODE' | xclip -selection clipboard; xdotool mousemove 300 680 click 1; sleep 0.3; xdotool key ctrl+v; sleep 0.3; xdotool mousemove 116 740 click 1" XDO_WAIT=5 \
-			run sync7 "wait 2500; press 1 1236 72; wait 300; press 1 540 140; wait 9000" "about:blank"
+		XDO="printf %s '$CODE' | xclip -selection clipboard; xdotool mousemove 300 622 click 1; sleep 0.3; xdotool key ctrl+v; sleep 0.3; xdotool mousemove 116 682 click 1" XDO_WAIT=5 \
+			run sync7 "wait 2500; press 1 1236 20; wait 300; press 1 540 82; wait 9000" "about:blank"
 		check "joined: settings" "http://localhost:$SYNC_PORT" "$(sed -n 's/^sync_server *= *//p; s/^sync_server *//p' "$HOMEDIR/.config/cabweb/settings" 2>/dev/null | head -1)"
 		check "joined: history" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/demo.html'")"
 	fi

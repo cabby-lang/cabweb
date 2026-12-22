@@ -114,6 +114,23 @@ object browser : gtk.window {
 
 	// typing: "address", "find" or ""
 	str Editing
+	// the tabs: no strip of them (unless the settings say tab_strip yes),
+	// a button with how many, and a switcher, as the launcher is: cards of
+	// them, typed to find one
+	bool Strip
+	bool Switching
+	str SwitchTyped
+	long SwitchAt          // the card chosen, in SwitchShown
+	list long SwitchShown  // the tabs the typing finds, by their place
+	list bool Seen         // each tab's been looked at since it opened (a new one in the background: not yet)
+	gtk.canvas Switcher    // the switcher: a canvas of its own, as big as the window, shown in the bar's and the page's place
+	list double SwX
+	list double SwY
+	list double SwW
+	list double SwH
+	list str SwWhat
+	list long SwIndex
+	long SwHover = -1
 	line_edit Edit
 	list place Suggested
 	long Picked
@@ -164,19 +181,28 @@ object browser : gtk.window {
 		}
 		Hover = -1
 		Picked = -1
-		Bar = add_canvas 0, (int)BAR_H
+		Strip = settings.get("cabweb", "tab_strip", "no") == "yes"
+		Bar = add_canvas 0, (int)bar_h
 		Bar.on_draw draw_bar
 		Bar.on_click clicked
 		Bar.on_mouse_move moved
 		Bar.on_key keyed
 		on_focus focused
 		Bar.set_description "Cabweb's tabs, address and buttons"
+		Switcher = add_canvas 0, 0
+		Switcher.set_visible false
+		Switcher.on_draw draw_switcher
+		Switcher.on_click switcher_clicked
+		Switcher.on_mouse_move switcher_moved
+		Switcher.on_key switcher_keyed
+		Switcher.set_description "Cabweb's tabs: type to find one"
 		web.on_download downloaded
 		add_shortcut "ctrl+l", edit_address
 		add_shortcut "ctrl+t", new_tab_key
 		add_shortcut "ctrl+w", close_tab_key
-		add_shortcut "ctrl+tab", next_tab
+		add_shortcut "ctrl+tab", ctrl_tab
 		add_shortcut "ctrl+shift+tab", last_tab
+		add_shortcut "ctrl+shift+a", open_switcher
 		add_shortcut "ctrl+page_down", next_tab
 		add_shortcut "ctrl+page_up", last_tab
 		add_shortcut "ctrl+r", reload
@@ -212,6 +238,10 @@ object browser : gtk.window {
 		T.Page = Page
 		Tabs.add T
 		long I = Tabs.length - 1
+		// (not looked at yet: a dot on the tabs' button till it is)
+		while Seen.length < Tabs.length {
+			Seen.add false
+		}
 		Tabs[I].Page.on_change changed
 		Tabs[I].Page.on_loaded loaded
 		Tabs[I].Page.on_new_view opened
@@ -243,8 +273,12 @@ object browser : gtk.window {
 			return
 		}
 		Current = I
+		while Seen.length < Tabs.length {
+			Seen.add false
+		}
+		Seen[I] = true
 		for J in Tabs.length {
-			Tabs[J].Page.set_visible J == I
+			Tabs[J].Page.set_visible J == I && !Switching
 		}
 		if Row == "find" {
 			close_find
@@ -265,6 +299,9 @@ object browser : gtk.window {
 		}
 		Tabs[I].Page.close
 		Tabs.remove_at I
+		if I < Seen.length {
+			Seen.remove_at I
+		}
 		if Asker == I && Row == "ask" {
 			Row = ""
 		}
@@ -934,7 +971,9 @@ object browser : gtk.window {
 		if What != "address" && Editing == "address" {
 			Editing = ""
 		}
-		if What == "tab" {
+		if What == "tabs" {
+			open_switcher
+		} else if What == "tab" {
 			show_tab N
 		} else if What == "close" {
 			close_tab N
@@ -1099,6 +1138,315 @@ object browser : gtk.window {
 		P.start "exec xdg-open '" + Folder.replace("'", "'\\''") + "'"
 	}
 
+	// ---- the tabs' switcher
+
+	// how high the bar is: the strip's card (if it's shown), the address's
+	// and the third
+	double bar_h const {
+		return (Strip ? TABS_H + GAP : 0.0) + NAV_H + GAP + ROW_H + 2.0
+	}
+
+	double nav_top const {
+		return Strip ? TABS_H + GAP : 0.0
+	}
+
+	// a tab in the background wants you: it asks something (to share the
+	// screen, where you are), or it opened there and hasn't been looked at
+	bool wants_you const {
+		for I in Tabs.length {
+			if I == Current {
+				continue
+			}
+			if Tabs[I].Page.asked != "" || (I < Seen.length && !Seen[I]) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Ctrl+Tab: the switcher (with a strip, as before: the next tab)
+	void ctrl_tab {
+		if Strip {
+			next_tab
+		} else if Switching {
+			switch_move 1
+		} else {
+			open_switcher
+			// (the one before this, chosen to begin with: Ctrl+Tab, Enter, back and forth)
+			switch_move 1
+		}
+	}
+
+	void open_switcher {
+		if Switching {
+			return
+		}
+		Switching = true
+		SwitchTyped = ""
+		SwitchAt = 0
+		Editing = ""
+		switch_filter
+		for J in Tabs.length {
+			Tabs[J].Page.set_visible false
+		}
+		Bar.set_visible false
+		Switcher.set_visible true
+		Switcher.focus_part 0
+		Switcher.redraw
+	}
+
+	void end_switching {
+		if !Switching {
+			return
+		}
+		Switching = false
+		Switcher.set_visible false
+		Bar.set_visible true
+		show_tab Current
+	}
+
+	void pick_switched long N {
+		Switching = false
+		Switcher.set_visible false
+		Bar.set_visible true
+		show_tab N
+	}
+
+	// the tabs the typing finds: its words in the title or the address;
+	// the one shown first, the rest as they are
+	void switch_filter {
+		SwitchShown.clear
+		str T = SwitchTyped.lower
+		for I in Tabs.length {
+			str Words = (page_title(I) + " " + Tabs[I].Page.address).lower
+			if T == "" || Words.contains(T) {
+				SwitchShown.add I
+			}
+		}
+		if SwitchAt >= SwitchShown.length {
+			SwitchAt = SwitchShown.length > 0 ? SwitchShown.length - 1 : 0
+		}
+		Switcher.redraw
+	}
+
+	void switch_move long By {
+		if SwitchShown.length == 0 {
+			return
+		}
+		SwitchAt = (SwitchAt + By + SwitchShown.length) % SwitchShown.length
+		Switcher.redraw
+	}
+
+	void switcher_keyed {
+		str K = Switcher.key
+		switch_key K
+	}
+
+	void sw_zone double X, double Y, double W, double H, const str &What, long N {
+		SwX.add X
+		SwY.add Y
+		SwW.add W
+		SwH.add H
+		SwWhat.add What.copy
+		SwIndex.add N
+	}
+
+	long sw_zone_at double X, double Y const {
+		for I in SwX.length {
+			if X >= SwX[I] && X < SwX[I] + SwW[I] && Y >= SwY[I] && Y < SwY[I] + SwH[I] {
+				return (long)I
+			}
+		}
+		return -1
+	}
+
+	bool sw_hovered double X, double Y const {
+		return SwHover >= 0 && SwHover < SwX.length && SwX[SwHover] == X && SwY[SwHover] == Y
+	}
+
+	void switcher_moved {
+		long Z = sw_zone_at((double)Switcher.mouse_x, (double)Switcher.mouse_y)
+		if Z != SwHover {
+			SwHover = Z
+			Switcher.redraw
+		}
+	}
+
+	void switcher_clicked {
+		long Z = sw_zone_at((double)Switcher.mouse_x, (double)Switcher.mouse_y)
+		if Z < 0 {
+			return
+		}
+		str What = SwWhat[Z].copy
+		long N = SwIndex[Z]
+		if What == "switch" {
+			pick_switched N
+		} else if What == "switch close" {
+			close_tab N
+			if Tabs.length > 0 {
+				for J in Tabs.length {
+					Tabs[J].Page.set_visible false
+				}
+				switch_filter
+			}
+		} else if What == "switch new" {
+			end_switching
+			new_tab ""
+		}
+	}
+
+	void switch_key const str &K {
+		if K == "escape" {
+			end_switching
+		} else if K == "enter" {
+			if SwitchAt < SwitchShown.length {
+				pick_switched SwitchShown[SwitchAt]
+			}
+		} else if K == "right" || K == "down" || K == "tab" {
+			switch_move 1
+		} else if K == "left" || K == "up" || K == "shift+tab" {
+			switch_move -1
+		} else if K == "backspace" {
+			if SwitchTyped.length > 0 {
+				long Cut = SwitchTyped.length - 1
+				while Cut > 0 && ((int)SwitchTyped[Cut] & 0xC0) == 0x80 {
+					Cut--
+				}
+				SwitchTyped = Cut > 0 ? SwitchTyped[0 to Cut - 1] : ""
+				SwitchAt = 0
+				switch_filter
+			}
+		} else if K == "delete" || (gtk.ctrl_held && K == "w") {
+			if SwitchAt < SwitchShown.length {
+				close_tab SwitchShown[SwitchAt]
+				if Tabs.length > 0 {
+					for J in Tabs.length {
+						Tabs[J].Page.set_visible false
+					}
+					switch_filter
+				}
+			}
+		} else if gtk.ctrl_held && K == "t" {
+			end_switching
+			new_tab ""
+		} else if K == " " || K == "space" {
+			SwitchTyped += " "
+			SwitchAt = 0
+			switch_filter
+		} else if K.length >= 1 && !K.contains("+") && (K.length == 1 || ((int)K[1] & 0xC0) == 0x80) {
+			SwitchTyped += K
+			SwitchAt = 0
+			switch_filter
+		}
+		Switcher.redraw
+	}
+
+	// the switcher: in the bar's and the page's place, a box the typing
+	// shows in, and a card for each tab found, with a card for a new one
+	void draw_switcher {
+		SwX.clear
+		SwY.clear
+		SwW.clear
+		SwH.clear
+		SwWhat.clear
+		SwIndex.clear
+		double W = (double)Switcher.width
+		double H = (double)Switcher.height
+		Switcher.fill_with "transparent"
+		// (a card, as the bar's are: lit while the window has the keys)
+		str Edge = has_focus ? accent : "@border"
+		double Wide = has_focus ? 2.0 : 1.0
+		Switcher.set_color Edge
+		Switcher.fill_round_rectangle 0.0, 0.0, W, H, gtk.look.CardRadius
+		Switcher.set_color "@card"
+		Switcher.fill_round_rectangle Wide, Wide, W - 2.0 * Wide, H - 2.0 * Wide, gtk.look.CardRadius - Wide
+		Switcher.set_color "@field"
+		double BoxW = W > 680.0 ? 560.0 : W - 120.0
+		double BoxX = (W - BoxW) / 2.0
+		Switcher.fill_round_rectangle BoxX, 24.0, BoxW, 44.0, gtk.look.Radius
+		Switcher.set_color "@subtext"
+		Switcher.set_line_width 2.0
+		Switcher.path BoxX + 14.0, 34.0, 1.0, I_SEARCH
+		Switcher.set_font "Sans 15"
+		Switcher.set_color SwitchTyped == "" ? "@faint" : "@text"
+		Switcher.write BoxX + 48.0, 36.0, SwitchTyped == "" ? "Find a tab: its title, or its address" : SwitchTyped
+		if SwitchTyped != "" {
+			Switcher.set_color accent
+			Switcher.fill_rectangle BoxX + 50.0 + Switcher.text_width(SwitchTyped), 34.0, 2.0, 22.0
+		}
+		// the cards: as many across as fit, 260 wide
+		double CardW = 260.0
+		double CardH = 96.0
+		long Across = (long)((W - 40.0) / (CardW + 12.0))
+		Across = Across < 1 ? 1 : Across
+		double Left = (W - (double)Across * (CardW + 12.0) + 12.0) / 2.0
+		for K in SwitchShown.length + 1 {
+			double X = Left + (double)(K % Across) * (CardW + 12.0)
+			double Y = 96.0 + (double)(K / Across) * (CardH + 12.0)
+			if Y + CardH > H - 8.0 {
+				break
+			}
+			if K == SwitchShown.length {
+				// a new tab
+				Switcher.set_color sw_hovered(X, Y) ? "@border" : "@field"
+				Switcher.fill_round_rectangle X, Y, CardW, CardH, gtk.look.Radius
+				Switcher.set_color "@subtext"
+				Switcher.set_line_width 2.0
+				Switcher.path X + CardW / 2.0 - 12.0, Y + 24.0, 1.0, I_PLUS
+				Switcher.set_font "Sans 13"
+				Switcher.set_color "@subtext"
+				Switcher.write X + CardW / 2.0 - Switcher.text_width("New tab") / 2.0, Y + 58.0, "New tab"
+				sw_zone X, Y, CardW, CardH, "switch new", 0
+				continue
+			}
+			long I = SwitchShown[K]
+			bool On = K == SwitchAt
+			Switcher.set_color On ? accent : (sw_hovered(X, Y) ? "@border" : "@field")
+			Switcher.fill_round_rectangle X, Y, CardW, CardH, gtk.look.Radius
+			sw_zone X, Y, CardW - 36.0, CardH, "switch", I
+			str Ink = On ? "@on_accent" : "@text"
+			str Soft = On ? "@on_accent" : "@subtext"
+			// what it's doing, as the strip showed it
+			if Tabs[I].Page.sharing_screen || Tabs[I].Page.using_camera || Tabs[I].Page.using_microphone {
+				Switcher.set_color "@danger"
+				Switcher.fill_circle X + 20.0, Y + 22.0, 6.0
+			} else if Tabs[I].Page.asked != "" || (I < Seen.length && !Seen[I]) {
+				Switcher.set_color "@needs_you"
+				Switcher.fill_circle X + 20.0, Y + 22.0, 5.0
+			} else if Tabs[I].Page.loading {
+				Switcher.set_color Ink
+				Switcher.set_line_width 2.0
+				Switcher.arc X + 20.0, Y + 22.0, 6.0, 0.0, 6.2832 * Tabs[I].Page.progress
+			} else {
+				Switcher.set_color On ? "@on_accent/40" : "@subtext/50"
+				Switcher.fill_round_rectangle X + 14.0, Y + 16.0, 12.0, 12.0, 3.0
+			}
+			Switcher.set_font On ? "Sans Bold 13" : "Sans 13"
+			Switcher.set_color Ink
+			Switcher.clip X + 34.0, Y, CardW - 76.0, CardH
+			Switcher.write X + 34.0, Y + 14.0, page_title(I)
+			Switcher.unclip
+			Switcher.set_font "Sans 12"
+			Switcher.set_color Soft
+			Switcher.clip X + 14.0, Y, CardW - 28.0, CardH
+			str A = Tabs[I].Own != "" ? "Cabweb" : shown_address(Tabs[I].Page.address)
+			Switcher.write X + 14.0, Y + 44.0, A
+			if I == Current {
+				Switcher.write X + 14.0, Y + 66.0, "Shown now"
+			}
+			Switcher.unclip
+			double CloseX = X + CardW - 34.0
+			if sw_hovered CloseX, Y + 10.0 {
+				Switcher.set_color On ? "@on_accent/30" : "@border"
+				Switcher.fill_round_rectangle CloseX, Y + 10.0, 24.0, 24.0, 6.0
+			}
+			Switcher.set_color Soft
+			Switcher.set_line_width 1.8
+			Switcher.path CloseX + 4.0, Y + 14.0, 0.6667, I_CLOSE
+			sw_zone CloseX, Y + 10.0, 24.0, 24.0, "switch close", I
+		}
+	}
+
 	// ---- drawing the bar
 
 	void zone double X, double Y, double W, double H, const str &What, long N {
@@ -1201,7 +1549,9 @@ object browser : gtk.window {
 		ZoneWhat.clear
 		ZoneIndex.clear
 		Bar.fill_with "transparent"
-		draw_tabs
+		if Strip {
+			draw_tabs
+		}
 		draw_nav
 		draw_row
 	}
@@ -1260,21 +1610,38 @@ object browser : gtk.window {
 
 	void draw_nav {
 		double W = (double)Bar.width
-		double Y = TABS_H + GAP
+		double Y = nav_top
 		card Y, NAV_H
+		// (no strip: the tabs' button first, how many, and a dot when one
+		// in the background wants you)
+		double L = 0.0
+		if !Strip {
+			L = 42.0
+			Bar.set_color hovered(6.0, Y + 7.0) ? "@border" : "@field"
+			Bar.fill_round_rectangle 6.0, Y + 7.0, 36.0, 36.0, gtk.look.Radius
+			Bar.set_font "Sans Bold 13"
+			Bar.set_color "@text"
+			str N = Tabs.length.text
+			Bar.write 24.0 - Bar.text_width(N) / 2.0, Y + 16.0, N
+			if wants_you {
+				Bar.set_color "@needs_you"
+				Bar.fill_circle 37.0, Y + 12.0, 4.0
+			}
+			zone 6.0, Y + 7.0, 36.0, 36.0, "tabs", 0
+		}
 		bool CanBack = Tabs[Current].Page.can_go_back
 		bool CanForward = Tabs[Current].Page.can_go_forward
 		bool Loading = Tabs[Current].Page.loading
 		bool Secure = Tabs[Current].Page.is_secure
 		double Zoom = Tabs[Current].Page.zoom
-		button 6.0, Y + 7.0, I_BACK, "back", CanBack
-		button 46.0, Y + 7.0, I_FORWARD, "forward", CanForward
+		button L + 6.0, Y + 7.0, I_BACK, "back", CanBack
+		button L + 46.0, Y + 7.0, I_FORWARD, "forward", CanForward
 		if Loading {
-			button 86.0, Y + 7.0, I_STOP, "stop", true
+			button L + 86.0, Y + 7.0, I_STOP, "stop", true
 		} else {
-			button 86.0, Y + 7.0, I_RELOAD, "reload", true
+			button L + 86.0, Y + 7.0, I_RELOAD, "reload", true
 		}
-		button 126.0, Y + 7.0, I_HOME, "home", true
+		button L + 126.0, Y + 7.0, I_HOME, "home", true
 		// on the right: how pages reach you, the downloads, the menu
 		double Right = W - 6.0 - 36.0
 		button Right, Y + 7.0, I_MENU, "menu", true
@@ -1291,7 +1658,7 @@ object browser : gtk.window {
 		bool Through = Via != "Direct"
 		chip Right, Y + 9.0, Via, I_SHIELD, "via", 0, Through ? "@good" : "@field", Through ? "@on_accent" : "@subtext"
 		// the address
-		double FieldX = 172.0
+		double FieldX = L + 172.0
 		double FieldW = Right - 8.0 - FieldX
 		bool Typing = Editing == "address"
 		Bar.set_color "@field"
@@ -1365,7 +1732,7 @@ object browser : gtk.window {
 
 	// the third card: what's needed now
 	void draw_row {
-		double Y = TABS_H + GAP + NAV_H + GAP
+		double Y = nav_top + NAV_H + GAP
 		card Y, ROW_H
 		double X = 6.0
 		double ChipY = Y + 6.0
