@@ -87,7 +87,9 @@ cabweb --private [ADDRESS]
   read. Cabweb syncs as it starts, every ten minutes, and a few seconds
   after you add a bookmark or save a password. A bookmark or password you
   remove is removed on your other computers too, and so is forgetting the
-  history. Private windows never sync.
+  history. Private windows never sync. The same server keeps the rest of
+  the suite in step, locked the same way: CabMail's accounts, and
+  CabLife's calendar.
 - **Downloads** go to your Downloads folder. Ctrl+J shows them, and the
   bar shows how far along each one is.
 - **Zoom**, from the menu.
