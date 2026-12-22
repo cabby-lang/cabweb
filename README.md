@@ -62,6 +62,15 @@ cabweb --private [ADDRESS]
     still there) or remove one, and import passwords exported from
     Firefox or Chrome (their CSV file).
   - Private windows fill passwords in, but never save them.
+- **Filling in forms.** When you send a form with your name, email, phone
+  or address (a delivery address, a contact form), Cabweb asks whether to
+  keep them ("Keep them", "Not now"). On the next form that asks,
+  "Fill in: …" fills each box it knows, choosing from lists (a state, a
+  country) by name, and leaving alone what's typed already. A box is
+  known by what the page says it's for (its `autocomplete`), else by its
+  name or label. The details are kept in the vault with the passwords,
+  locked the same way, synced with them, and listed on the Passwords page
+  (Your details), where one can be removed.
 - **Sync.** Your bookmarks, history and saved passwords can be kept the
   same on each of your computers, through a server of your own (see
   below). Everything is locked before it's sent, with a sync key that
@@ -157,7 +166,6 @@ How it works:
 
 ## Coming next
 
-- **Filling in other forms**: addresses, names and the like.
 - **Syncing settings** as well (the search, the home page).
 - **The `use gui` version** used day to day (it's new: see Building),
   and later on a Mac, with the Mac's own WebKit.

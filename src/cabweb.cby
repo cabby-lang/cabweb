@@ -86,6 +86,7 @@ object tab {
 	str Own            // a page of Cabweb's own it shows: "start", "history", "bookmarks", "downloads", "passwords" ("": a web page)
 	str FormSite       // the site whose sign-in form the page has ("": none)
 	bool Fresh         // and whether it's for a new password
+	bool Details       // the page has a form asking who you are and where (a name, an address)
 }
 
 object browser : gtk.window {
@@ -105,6 +106,7 @@ object browser : gtk.window {
 	str SaveSite       // a password the bar asks about saving: its site, user and password
 	str SaveUser
 	str SavePassword
+	json SaveDetails   // details a form was sent with, the bar asking whether to keep them
 	web.session Session
 	list tab Tabs
 	long Current
@@ -427,6 +429,11 @@ object browser : gtk.window {
 			PwShown = (moment)0
 			show_own "passwords"
 			return
+		} else if M.starts_with("forget details ") && passwords_open {
+			Vault.forget_details M[15 to M.length - 1].to_long
+			sync_soon
+			show_own "passwords"
+			return
 		} else if M.starts_with("forget ") && passwords_open {
 			Vault.forget M[7 to M.length - 1].to_long
 			sync_soon
@@ -487,6 +494,15 @@ object browser : gtk.window {
 		if Kind == "page" {
 			Tabs[I].FormSite = J["form"].bool_or(false) ? Site.copy : ""
 			Tabs[I].Fresh = J["fresh"].bool_or false
+			Tabs[I].Details = J["details"].bool_or false
+		} else if Kind == "details" {
+			// (a form sent with details not kept yet: asked whether to keep them)
+			json Values = J["values"].copy
+			if Private || !Vault.Ready || !Values.is_lookup || Vault.has_details(Values) {
+				return
+			}
+			SaveDetails = Values
+			Row = "details"
 		} else if Kind == "save" {
 			str User = J["user"].str_or ""
 			str Password = J["password"].str_or ""
@@ -521,6 +537,45 @@ object browser : gtk.window {
 		}
 		str A = Args.text
 		Tabs[Current].Page.run_script "window.__cabwebFill && window.__cabwebFill.apply(null, " + A + ")"
+	}
+
+	// a set of details, in a few words: "Thomas Paul Whalan · 12 Smith St"
+	str details_words const json &V const {
+		str Who = V["name"].str_or ""
+		if Who.length == 0 {
+			Who = (V["given"].str_or("") + " " + V["family"].str_or("")).trim
+		}
+		str Where = V["street"].str_or ""
+		if Where.length == 0 {
+			Where = V["email"].str_or ""
+		}
+		if Where.length == 0 {
+			Where = V["tel"].str_or ""
+		}
+		if Who.length == 0 {
+			return Where.copy
+		}
+		return Where.length > 0 ? Who + " · " + Where : Who.copy
+	}
+
+	// the page's form filled with the details kept at Details' place N
+	void fill_details long N {
+		if N < 0 || N >= Vault.Details.length {
+			return
+		}
+		str V = Vault.Details[N].Values.text
+		Tabs[Current].Page.run_script "window.__cabwebDetails && window.__cabwebDetails(" + V + ")"
+	}
+
+	void answer_details const str &How {
+		if How == "keep details" && SaveDetails.is_lookup {
+			Vault.keep_details SaveDetails
+			sync_soon
+		}
+		json Nothing
+		SaveDetails = Nothing
+		Row = ""
+		Bar.redraw
 	}
 
 	void answer_save const str &How {
@@ -948,6 +1003,12 @@ object browser : gtk.window {
 			Tabs[Current].FormSite = ""
 		} else if What == "save" || What == "not now" || What == "never" {
 			answer_save What
+		} else if What == "fill details" {
+			fill_details N
+		} else if What == "no details" {
+			Tabs[Current].Details = false
+		} else if What == "keep details" || What == "not now details" {
+			answer_details What
 		}
 		Bar.redraw
 	}
@@ -1326,6 +1387,14 @@ object browser : gtk.window {
 			Bar.write X, ChipY + 8.0, Words
 			return
 		}
+		if Row == "details" && SaveDetails.is_lookup {
+			X += chip(X, ChipY, "Keep them", "", "keep details", 0, accent, "@on_accent") + 6.0
+			X += chip(X, ChipY, "Not now", "", "not now details", 0, "@field", "@text") + 12.0
+			Bar.set_font "Sans Bold 13"
+			Bar.set_color "@text"
+			Bar.write X, ChipY + 8.0, shortened("Keep these details for filling in forms? " + details_words(SaveDetails), 90)
+			return
+		}
 		if Row == "save" && SavePassword != "" {
 			X += chip(X, ChipY, "Save", "", "save", 0, accent, "@on_accent") + 6.0
 			X += chip(X, ChipY, "Not now", "", "not now", 0, "@field", "@text") + 6.0
@@ -1413,6 +1482,22 @@ object browser : gtk.window {
 				X += chip(X, ChipY, All[I].Name + " (" + All[I].Kind + ")", I_SHIELD, "vpn", I, All[I].On ? "@good" : "@field", All[I].On ? "@on_accent" : "@text") + 6.0
 			}
 			return
+		}
+		// a form asking who you are and where: the details kept, to fill it with
+		if Row == "" && !Sharing && Tabs[Current].Details && Tabs[Current].FormSite == "" && Vault.Ready {
+			list long Kept = Vault.kept_details
+			if Kept.length > 0 {
+				for K in Kept.length {
+					if K >= 3 || X > (double)Bar.width - 260.0 {
+						break
+					}
+					long N = Kept[K]
+					str Words = shortened details_words(Vault.Details[N].Values), 44
+					X += chip(X, ChipY, "Fill in: " + Words, I_LOCK, "fill details", N, K == 0 ? accent : "@field", K == 0 ? "@on_accent" : "@text") + 6.0
+				}
+				button (double)Bar.width - 42.0, Y + 4.0, I_CLOSE, "no details", true
+				return
+			}
 		}
 		// a sign-in form: the logins saved for its site, or a strong new password
 		str Form = Tabs[Current].FormSite.copy
@@ -1578,6 +1663,24 @@ object browser : gtk.window {
 				}
 				if Vault.saved_count == 0 {
 					Body += "<p class=sub>None saved yet: Cabweb asks as you sign in to a site.</p>"
+				}
+				// (who you are and where: kept as the passwords are)
+				Body += "<h2 style='font-size:18px;margin:28px 0 8px'>Your details</h2>"
+				list long Kept = Vault.kept_details
+				for N in Kept {
+					json V = Vault.Details[N].Values.copy
+					list str Parts
+					list str Order = {"email", "tel", "org", "street", "line2", "city", "state", "postcode", "country"}
+					for K in Order {
+						if V[K].str_or("").length > 0 {
+							Parts.add V[K].str_or("")
+						}
+					}
+					Body += "<div class=row><div class=card>" + html(details_words(V)) + "<div class=sub>" + html(Parts.join(", ")) + "</div></div>" +
+						"<button onclick=\"post('forget details " + N.text + "')\">Remove</button></div>"
+				}
+				if Kept.length == 0 {
+					Body += "<p class=sub style='white-space:normal'>None kept yet: as you send a form with your name, email or address, Cabweb asks whether to keep them, to fill in the next.</p>"
 				}
 			}
 		} else if Own == "sync" {

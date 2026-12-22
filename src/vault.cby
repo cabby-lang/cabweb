@@ -5,7 +5,11 @@
 //
 // Inside, once unlocked, it's JSON:
 //	{"logins": [{"site": "https://example.com", "user": "...", "password": "...", "modified": 1797000000000, "deleted": false}],
-//	 "never": ["https://..."]}
+//	 "never": ["https://..."],
+//	 "details": [{"id": "...", "values": {"name": "...", "email": "...", "street": "..."}, "modified": ..., "deleted": false}]}
+// Details are who you are and where (a name, an email, a phone, an
+// address), filled into the forms that ask: locked with the passwords, as
+// they're yours alone.
 // A removed login is kept, its password gone, marked deleted, so syncing
 // removes it from your other computers too.
 // A login's site is its origin (scheme, host and port), so a password is
@@ -24,6 +28,15 @@ struct login {
 	bool Deleted        // removed (kept as removed, for syncing)
 }
 
+// a set of details: its parts as a page's script names them (name, given,
+// family, email, tel, org, street, line2, city, state, postcode, country)
+struct details {
+	str Id              // its own, so syncing knows it on every computer
+	json Values
+	long Modified
+	bool Deleted
+}
+
 // the time now, in milliseconds since 1970
 long vault_now {
 	return (long)time.now / 1000000
@@ -36,6 +49,7 @@ object vault {
 	str Problem         // why not, when it isn't
 	list login Logins
 	list str Never      // sites you said never to save for
+	list details Details
 
 	void open const str &Folder {
 		Path = Folder + "/vault"
@@ -73,6 +87,9 @@ object vault {
 		for N in J["never"] {
 			Never.add N.str_or("")
 		}
+		for D in J["details"] {
+			Details.add details{.Id = D["id"].str_or(""), .Values = D["values"].copy, .Modified = D["modified"].long_or(0), .Deleted = D["deleted"].bool_or(false)}
+		}
 		Ready = true
 	}
 
@@ -106,6 +123,16 @@ object vault {
 			Nevers.add N.copy
 		}
 		J["never"] = Nevers
+		json Ds = json.list
+		for D in Details {
+			json One = json.lookup
+			One["id"] = D.Id.copy
+			One["values"] = D.Values.copy
+			One["modified"] = D.Modified
+			One["deleted"] = D.Deleted
+			Ds.add One
+		}
+		J["details"] = Ds
 		return J
 	}
 
@@ -135,6 +162,24 @@ object vault {
 			str Site = N.str_or ""
 			if Site != "" && !never_for(Site) {
 				Never.add Site
+			}
+		}
+		for D in Theirs["details"] {
+			str Id = D["id"].str_or ""
+			long M = D["modified"].long_or 0
+			bool Found
+			for I in Details.length {
+				if Details[I].Id == Id {
+					Found = true
+					if M > Details[I].Modified {
+						Details[I].Values = D["values"].copy
+						Details[I].Modified = M
+						Details[I].Deleted = D["deleted"].bool_or false
+					}
+				}
+			}
+			if !Found && Id != "" {
+				Details.add details{.Id = Id.copy, .Values = D["values"].copy, .Modified = M, .Deleted = D["deleted"].bool_or(false)}
 			}
 		}
 		save
@@ -202,6 +247,73 @@ object vault {
 			Logins[I].Password = ""
 			Logins[I].Deleted = true
 			Logins[I].Modified = vault_now
+			save
+		}
+	}
+
+	// ---- details: who you are and where
+
+	// those kept (not removed), by their place in Details
+	list long kept_details const {
+		list long Out
+		for I in Details.length {
+			if !Details[I].Deleted {
+				Out.add (long)I
+			}
+		}
+		return Out
+	}
+
+	// whether a set's kept already: one with each of its parts the same
+	bool has_details const json &Values const {
+		for D in Details {
+			if D.Deleted {
+				continue
+			}
+			bool Same = true
+			for K in Values.keys {
+				if D.Values[K].str_or("") != Values[K].str_or("") {
+					Same = false
+				}
+			}
+			if Same {
+				return true
+			}
+		}
+		return false
+	}
+
+	// kept: as a new set, or over one with the same name and email (or the
+	// same name and street), its parts filled in and changed
+	void keep_details const json &Values {
+		for I in Details.length {
+			if Details[I].Deleted {
+				continue
+			}
+			str Name = Details[I].Values["name"].str_or("") + Details[I].Values["given"].str_or("")
+			str Theirs = Values["name"].str_or("") + Values["given"].str_or("")
+			bool SameWho = Name.length > 0 && Name == Theirs
+			bool SameMail = Values["email"].str_or("").length > 0 && Details[I].Values["email"].str_or("") == Values["email"].str_or("")
+			bool SameStreet = Values["street"].str_or("").length > 0 && Details[I].Values["street"].str_or("") == Values["street"].str_or("")
+			if SameWho && (SameMail || SameStreet) || (SameMail && SameStreet) {
+				for K in Values.keys {
+					Details[I].Values[K] = Values[K].copy
+				}
+				Details[I].Modified = vault_now
+				save
+				return
+			}
+		}
+		Details.add details{.Id = secrets.random_text(16), .Values = Values.copy, .Modified = vault_now}
+		save
+	}
+
+	// removed: kept as removed, its parts gone (for syncing)
+	void forget_details long I {
+		if I >= 0 && I < Details.length {
+			Details[I].Values = json.lookup
+			Details[I].Deleted = true
+			Details[I].Modified = vault_now
 			save
 		}
 	}
