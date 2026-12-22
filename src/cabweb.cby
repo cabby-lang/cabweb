@@ -76,6 +76,7 @@ const str I_SEARCH = "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5"
 const str I_FOLDER = "M3 7h6l2 2h10v10H3z"
 const str I_SCREEN = "M3 5h18v12H3zM8 21h8M12 17v4"
 const str I_UP = "M6 15l6-6 6 6"
+const double SHELF_H = 52.0
 const str I_DOWN_ONE = "M6 9l6 6 6-6"
 
 const str MAUVE = "#cba6f7"       // a private window's accent
@@ -124,6 +125,20 @@ object browser : gtk.window {
 	long SwitchAt          // the card chosen, in SwitchShown
 	list long SwitchShown  // the tabs the typing finds, by their place
 	list bool Seen         // each tab's been looked at since it opened (a new one in the background: not yet)
+	gtk.canvas Shelf       // the downloads: a strip under the bar, while there are ones to show
+	bool ShelfOn
+	long ShelfFrom         // (the downloads before it, put away: not on it)
+	list double ShelfX     // its places: where, what, and which download
+	list double ShelfW
+	list str ShelfWhat
+	list long ShelfN
+	long ShelfHover = -1
+	long DownloadsSeen     // (how many have started: one new is looked at)
+	list long DlBytes      // (each one's bytes, and when, last drawn: how fast it's coming)
+	list long DlAt
+	list double DlSpeed    // (bytes a second, smoothed)
+	long AllDoneAt         // (when the last ended: the strip goes a while after, if the pointer isn't on it)
+	str ShelfNote          // ("Already downloading: …", for a while)
 	gtk.canvas Switcher    // the switcher: a canvas of its own, as big as the window, shown in the bar's and the page's place
 	list double SwX
 	list double SwY
@@ -190,6 +205,12 @@ object browser : gtk.window {
 		Bar.on_key keyed
 		on_focus focused
 		Bar.set_description "Cabweb's tabs, address and buttons"
+		Shelf = add_canvas 0, (int)SHELF_H
+		Shelf.set_visible false
+		Shelf.on_draw draw_shelf
+		Shelf.on_click shelf_clicked
+		Shelf.on_mouse_move shelf_moved
+		Shelf.set_description "Cabweb's downloads"
 		Switcher = add_canvas 0, 0
 		Switcher.set_visible false
 		Switcher.on_draw draw_switcher
@@ -768,8 +789,38 @@ object browser : gtk.window {
 	}
 
 	void downloaded {
-		if Row == "" || Row == "downloads" {
-			Row = "downloads"
+		// (one new: the same address as one coming already, a second click
+		// on a link that seemed to do nothing, isn't fetched twice)
+		while DownloadsSeen < web.downloads {
+			int New = (int)DownloadsSeen
+			DownloadsSeen++
+			DlBytes.add 0
+			DlAt.add gtk.now_ms
+			DlSpeed.add 0.0
+			str From = web.download_address New
+			for J in New {
+				if From != "" && web.download_address(J) == From && !web.download_done(J) && !web.download_failed(J) {
+					web.download_cancel New
+					ShelfNote = "Already downloading " + web.download_name(J)
+					after time.seconds(4), clear_note
+				}
+			}
+			show_shelf
+		}
+		bool Any = false
+		for J in web.downloads {
+			if J >= ShelfFrom && !web.download_done(J) && !web.download_failed(J) {
+				Any = true
+			}
+		}
+		if !Any && AllDoneAt == 0 && ShelfOn {
+			AllDoneAt = gtk.now_ms
+			after time.seconds(12), shelf_tidy
+		} else if Any {
+			AllDoneAt = 0
+		}
+		if ShelfOn {
+			Shelf.redraw
 		}
 		for I in Tabs.length {
 			if Tabs[I].Own == "downloads" {
@@ -777,6 +828,243 @@ object browser : gtk.window {
 			}
 		}
 		Bar.redraw
+	}
+
+	// ---- the downloads' strip
+
+	void show_shelf {
+		if !ShelfOn {
+			ShelfOn = true
+			Shelf.set_visible !Switching
+		}
+		AllDoneAt = 0
+		Shelf.redraw
+	}
+
+	void hide_shelf {
+		ShelfOn = false
+		Shelf.set_visible false
+		ShelfFrom = web.downloads
+	}
+
+	void clear_note {
+		ShelfNote = ""
+		Shelf.redraw
+	}
+
+	// a while after the last ended, the strip goes (not while the pointer's on it)
+	void shelf_tidy {
+		if !ShelfOn || AllDoneAt == 0 {
+			return
+		}
+		if ShelfHover >= 0 || gtk.now_ms - AllDoneAt < 11000 {
+			after time.seconds(4), shelf_tidy
+			return
+		}
+		hide_shelf
+	}
+
+	// bytes as they're said: "820 KB", "4.2 MB"
+	str sized long Bytes const {
+		if Bytes < 1000 {
+			return Bytes.text + " bytes"
+		}
+		if Bytes < 1000000 {
+			return (Bytes / 1000).text + " KB"
+		}
+		double M = (double)Bytes / 1000000.0
+		if M < 1000.0 {
+			long Tenths = (long)(M * 10.0 + 0.5)
+			return (Tenths / 10).text + "." + (Tenths % 10).text + " MB"
+		}
+		long G = (long)(M / 100.0 + 0.5)
+		return (G / 10).text + "." + (G % 10).text + " GB"
+	}
+
+	// how long's left: "12 s left", "3 min left"
+	str left_of long Bytes const {
+		if Bytes <= 0 {
+			return ""
+		}
+		if Bytes < 60 {
+			return Bytes.text + " s left"
+		}
+		if Bytes < 3600 {
+			return ((Bytes + 30) / 60).text + " min left"
+		}
+		return (Bytes / 3600).text + " h left"
+	}
+
+	// what's said of one under its name
+	str dl_state int I {
+		if web.download_cancelled I {
+			return "Cancelled"
+		}
+		if web.download_failed I {
+			return "Failed"
+		}
+		long Got = web.download_received I
+		long Size = web.download_size I
+		if web.download_done I {
+			return "Done · " + sized(Got > 0 ? Got : Size)
+		}
+		// (how fast: since it was drawn last, smoothed)
+		long Now = gtk.now_ms
+		if I < DlAt.length && Now - DlAt[I] >= 500 {
+			double Fresh = (double)(Got - DlBytes[I]) * 1000.0 / (double)(Now - DlAt[I])
+			DlSpeed[I] = DlSpeed[I] == 0.0 ? Fresh : DlSpeed[I] * 0.7 + Fresh * 0.3
+			DlBytes[I] = Got
+			DlAt[I] = Now
+		}
+		if Got == 0 {
+			return "Starting…"
+		}
+		str Out = Size > 0 ? sized(Got) + " of " + sized(Size) : sized(Got)
+		if Size > 0 && I < DlSpeed.length && DlSpeed[I] > 1.0 {
+			Out += " · " + left_of((long)((double)(Size - Got) / DlSpeed[I]))
+		}
+		return Out
+	}
+
+	void shelf_zone double X, double W, const str &What, long N {
+		ShelfX.add X
+		ShelfW.add W
+		ShelfWhat.add What.copy
+		ShelfN.add N
+	}
+
+	void draw_shelf {
+		ShelfX.clear
+		ShelfW.clear
+		ShelfWhat.clear
+		ShelfN.clear
+		double W = (double)Shelf.width
+		// (a card, as the bar's are, the window's own background round it)
+		Shelf.fill_with "transparent"
+		Shelf.set_color "@border"
+		Shelf.fill_round_rectangle 0.0, 0.0, W, SHELF_H - 4.0, gtk.look.CardRadius
+		Shelf.set_color "@card"
+		Shelf.fill_round_rectangle 1.0, 1.0, W - 2.0, SHELF_H - 6.0, gtk.look.CardRadius - 1.0
+		// on the right: the note, the downloads page, the folder, and away
+		double R = W - 44.0
+		draw_shelf_button R, I_CLOSE, "shelf close", -1
+		R -= 40.0
+		draw_shelf_button R, I_FOLDER, "shelf folder", -1
+		Shelf.set_font "Sans 13"
+		double AllW = Shelf.text_width("Show all") + 24.0
+		R -= AllW + 6.0
+		long Z = ShelfX.length
+		Shelf.set_color ShelfHover == Z ? "@border" : "@field"
+		Shelf.fill_round_rectangle R, 8.0, AllW, 32.0, gtk.look.Radius
+		Shelf.set_color "@text"
+		Shelf.write R + 12.0, 15.0, "Show all"
+		shelf_zone R, AllW, "shelf all", -1
+		if ShelfNote != "" {
+			Shelf.set_font "Sans 13"
+			double Nw = Shelf.text_width ShelfNote
+			R -= Nw + 16.0
+			Shelf.set_color "@warm"
+			Shelf.write R, 15.0, ShelfNote
+		}
+		// the downloads, the newest first, as many as fit
+		double X = 8.0
+		double CardW = 300.0
+		long K = web.downloads - 1
+		while K >= ShelfFrom && X + CardW <= R - 8.0 {
+			int I = (int)K
+			K--
+			bool Coming = !web.download_done(I) && !web.download_failed(I)
+			bool Over = ShelfHover == ShelfX.length
+			Shelf.set_color Over ? "@border" : "@field"
+			Shelf.fill_round_rectangle X, 5.0, CardW, SHELF_H - 14.0, gtk.look.Radius
+			shelf_zone X, CardW - (Coming ? 34.0 : 0.0), "shelf open", I
+			// its icon: the arrow, the danger's if it failed
+			Shelf.set_color web.download_failed(I) ? "@danger" : (Coming ? accent : "@subtext")
+			Shelf.set_line_width 2.0
+			Shelf.path X + 10.0, 12.0, 1.0, I_DOWN
+			Shelf.set_font "Sans 13"
+			str Name = web.download_name(I) == "" ? "Download" : web.download_name(I)
+			Shelf.set_color "@text"
+			str Shown = fitted_on Name, CardW - 42.0 - (Coming ? 40.0 : 10.0)
+			Shelf.write X + 42.0, 8.0, Shown
+			Shelf.set_font "Sans 11"
+			Shelf.set_color web.download_failed(I) && !web.download_cancelled(I) ? "@danger" : "@subtext"
+			Shelf.write X + 42.0, 25.0, dl_state(I)
+			if Coming {
+				// how far: a line along the card's foot; and a ✕ to cancel
+				double Done = web.download_size(I) > 0 ? (double)web.download_received(I) / (double)web.download_size(I) : web.download_progress(I)
+				Shelf.set_color "@border"
+				Shelf.fill_round_rectangle X + 42.0, SHELF_H - 14.0, CardW - 84.0, 3.0, 1.5
+				Shelf.set_color accent
+				Shelf.fill_round_rectangle X + 42.0, SHELF_H - 14.0, (CardW - 84.0) * (Done > 1.0 ? 1.0 : Done), 3.0, 1.5
+				draw_shelf_button X + CardW - 38.0, I_CLOSE, "shelf cancel", I
+			}
+			X += CardW + 8.0
+		}
+	}
+
+	void draw_shelf_button double X, const str &Path, const str &What, long N {
+		if ShelfHover == ShelfX.length {
+			Shelf.set_color "@border"
+			Shelf.fill_round_rectangle X, 8.0, 32.0, 32.0, gtk.look.Radius
+		}
+		Shelf.set_color "@subtext"
+		Shelf.set_line_width 2.0
+		Shelf.path X + 4.0, 12.0, 1.0, Path
+		shelf_zone X, 32.0, What, N
+	}
+
+	// text cut to fit a width on the strip, "…" after it
+	str fitted_on const str &Text, double Width {
+		if Shelf.text_width(Text) <= Width {
+			return Text.copy
+		}
+		long N = Text.length
+		while N > 1 && Shelf.text_width(Text[0 to N - 1] + "…") > Width {
+			N--
+		}
+		return Text[0 to N - 1] + "…"
+	}
+
+	long shelf_at double X const {
+		for I in ShelfX.length {
+			if X >= ShelfX[I] && X < ShelfX[I] + ShelfW[I] {
+				return I
+			}
+		}
+		return -1
+	}
+
+	void shelf_moved {
+		long Z = Shelf.mouse_y >= 0 ? shelf_at((double)Shelf.mouse_x) : -1
+		if Z != ShelfHover {
+			ShelfHover = Z
+			Shelf.redraw
+		}
+	}
+
+	void shelf_clicked {
+		long Z = shelf_at((double)Shelf.mouse_x)
+		if Z < 0 {
+			return
+		}
+		str What = ShelfWhat[Z].copy
+		int I = (int)ShelfN[Z]
+		if What == "shelf close" {
+			hide_shelf
+		} else if What == "shelf folder" {
+			open_downloads
+		} else if What == "shelf all" {
+			new_tab_own "downloads"
+		} else if What == "shelf cancel" {
+			web.download_cancel I
+		} else if What == "shelf open" && web.download_done(I) && !web.download_failed(I) {
+			// (done: opened, as the computer opens that kind)
+			process P
+			P.detach
+			P.start "exec xdg-open '" + web.download_path(I).replace("'", "'\\''") + "'"
+		}
+		Shelf.redraw
 	}
 
 	// ---- going places
@@ -1069,7 +1357,15 @@ object browser : gtk.window {
 		} else if What == "via" {
 			Row = Row == "via" ? "" : "via"
 		} else if What == "downloads" {
-			Row = Row == "downloads" ? "" : "downloads"
+			// (the strip, shown or put away; nothing's been downloaded: the page)
+			if ShelfOn {
+				hide_shelf
+			} else if web.downloads > 0 {
+				ShelfFrom = 0
+				show_shelf
+			} else {
+				new_tab_own "downloads"
+			}
 		} else if What == "menu" {
 			Row = Row == "menu" ? "" : "menu"
 		} else if What == "bookmark" {
@@ -1261,6 +1557,7 @@ object browser : gtk.window {
 			Tabs[J].Page.set_visible false
 		}
 		Bar.set_visible false
+		Shelf.set_visible false
 		Switcher.set_visible true
 		Switcher.focus_part 0
 		Switcher.redraw
@@ -1273,6 +1570,7 @@ object browser : gtk.window {
 		Switching = false
 		Switcher.set_visible false
 		Bar.set_visible true
+		Shelf.set_visible ShelfOn
 		show_tab Current
 	}
 
@@ -1280,6 +1578,7 @@ object browser : gtk.window {
 		Switching = false
 		Switcher.set_visible false
 		Bar.set_visible true
+		Shelf.set_visible ShelfOn
 		show_tab N
 	}
 
