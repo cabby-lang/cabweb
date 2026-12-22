@@ -50,6 +50,23 @@ if command -v gnome-keyring-daemon > /dev/null && command -v dbus-run-session > 
 	fi
 fi
 
+# DejaVu alone, as CI has: the pages laid out the same on any computer
+# (with more fonts, the Sync page's words wrapped differently, and the
+# clicks at its places missed: Thomas's Debian)
+cat > "$TMP/fonts.conf" <<FONTS
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+	<dir>/usr/share/fonts/truetype/dejavu</dir>
+	<dir>/usr/share/fonts/TTF</dir>
+	<dir>/usr/share/fonts/dejavu</dir>
+	<cachedir>$TMP/fontcache</cachedir>
+	<alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>
+	<alias><family>serif</family><prefer><family>DejaVu Serif</family></prefer></alias>
+	<alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>
+</fontconfig>
+FONTS
+
 # a command run in the keyring of the home the tests are using now
 # (HOMEDIR: each home its own computer, as far as Cabweb knows)
 in_keyring() {
@@ -76,7 +93,7 @@ run() {
 	fi
 	# (on the virtual display alone: run from a desktop, WAYLAND_DISPLAY
 	# would put the window on the real screen, where the clicks aren't)
-	in_keyring timeout 120 xvfb-run -a -s "-screen 0 1400x900x24" "${clicker[@]}" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 \
+	in_keyring timeout 120 xvfb-run -a -s "-screen 0 1400x900x24" "${clicker[@]}" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 FONTCONFIG_FILE="$TMP/fonts.conf" \
 		HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
 		XDG_CONFIG_HOME="$HOMEDIR/.config" XDG_CACHE_HOME="$HOMEDIR/.cache" GSK_RENDERER=cairo GDK_DISABLE=gl \
 		GDK_DEBUG=gl-disable GTK_A11Y=none NO_AT_BRIDGE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
