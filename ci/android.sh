@@ -13,12 +13,17 @@ adb install -r cabweb.apk || exit 1
 sleep 15
 for try in 1 2; do
 	adb logcat -c
+	adb logcat -b crash -c 2>/dev/null
 	adb shell am start -W -n org.cabby.cabweb/org.cabby.app.CabbyActivity
-	sleep 15
+	sleep 2
+	pid=$(adb shell pidof org.cabby.cabweb | tr -d '\r')
+	sleep 13
 	adb shell pidof org.cabby.cabweb >/dev/null && break
-	echo "(not running: started again)"
-	adb logcat -d | grep -iE "cabweb|cabby|SDL|libc|linker|DEBUG|crash|FATAL|UnsatisfiedLink|ActivityManager: (Process|Start)" \
-		| grep -v "uiautomator\|glBind" | tail -60
+	echo "(not running: started again; it was process ${pid:-none})"
+	# (why: its own lines, Android's crash log, and what the system said of it)
+	[ -n "$pid" ] && adb logcat -d --pid="$pid" | grep -v glBind | tail -60
+	adb logcat -d -b crash | tail -40
+	adb logcat -d | grep -E "org\.cabby\.cabweb" | grep -v "uiautomator" | tail -20
 	adb shell am force-stop org.cabby.cabweb
 done
 words() {
@@ -41,7 +46,7 @@ echo "--- example.com typed in"
 python3 "$LOOK" shots/android-site.png || true
 words | tee shots/android-words.txt
 adb logcat -d > shots/android-logcat.txt
-grep -iE " cabby|SDL|libc|linker|F DEBUG|crash|FATAL|chromium|cabweb" shots/android-logcat.txt | grep -v "glBind\|uiautomator\|content-desc" | tail -60
+grep -E " cabby |org\.cabby\.cabweb| F DEBUG" shots/android-logcat.txt | grep -v "glBind\|uiautomator" | tail -60
 fail=0
 adb shell pidof org.cabby.cabweb >/dev/null && echo "ok: Cabweb runs" || { echo "MISSING: Cabweb isn't running"; fail=1; }
 grep -q "Example Domain" shots/android-words.txt && echo "ok: example.com shown" || { echo "MISSING: example.com's page, on the screen"; fail=1; }
