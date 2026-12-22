@@ -55,8 +55,9 @@ object sync_server {
 		return directories.exists(Where) ? Where : ""
 	}
 
+	// (what it keeps: Cabweb's three, and CabMail's accounts, locked the same way)
 	bool known_name const str &Name const {
-		return Name == "bookmarks" || Name == "history" || Name == "passwords"
+		return Name == "bookmarks" || Name == "history" || Name == "passwords" || Name == "cabmail"
 	}
 
 	void answer {
