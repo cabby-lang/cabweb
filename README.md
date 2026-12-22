@@ -17,17 +17,19 @@ cabweb --private [ADDRESS]
 
 - **Tabs.** There's no strip of them, so the page has the room: the
   button at the start of the address card says how many there are, with
-  a dot when one in the background wants you (it opened there and you
-  haven't looked, or it asks something). Click it, or press Ctrl+Tab
+  a coloured dot when one in the background wants you. A tab wants you when it opened there and you haven't looked, when it asks something, or when its title changed while you were away (a new message, a reply: "(2) Inbox"). Click it, or press Ctrl+Tab
   (or Ctrl+Shift+A), for the switcher: a card for each tab, as the
-  launcher has, with what it's doing (loading, a red dot when it's using
-  the screen, the camera or the microphone). Type to find one by its
+  launcher has, with a picture of its page as you last saw it, and what
+  it's doing (loading, the same coloured dot when it wants you, a red dot
+  when it's using the screen, the camera or the microphone). The
+  pictures are kept in memory's own folder (`$XDG_RUNTIME_DIR`), never
+  on the disk, and are gone when the window closes. Type to find one by its
   title or address; the arrow keys or Ctrl+Tab move, Enter goes there,
   Delete or Ctrl+W closes the one chosen, Escape goes back. Ctrl+Tab then
   Enter goes back and forth between the last two. Ctrl+T opens a new tab,
   Ctrl+W closes one, and Ctrl+1 to Ctrl+9 go to that tab. A link that
   wants a new tab gets one. With `tab_strip yes` in the settings, the
-  strip of tabs is back, as before.
+  strip of tabs is back, as before (with the dot on a tab that wants you).
 - **Getting around.** Back, forward, reload and home. In the address bar
   (Ctrl+L) you can type an address, or words to search for (DuckDuckGo
   unless you choose another search). As you type, it suggests your
@@ -182,7 +184,8 @@ How it works:
 
 ## Building
 
-Cabweb needs Cabby with its gtk and web libraries, which need GTK 4 and
+Cabweb needs Cabby 1.111.0 or newer (for a page's picture, on the tab
+cards), with its gtk and web libraries, which need GTK 4 and
 WebKitGTK 6.0 (`gtk4 webkitgtk-6.0` on Arch, `libgtk-4-dev
 libwebkitgtk-6.0-dev` on Debian):
 

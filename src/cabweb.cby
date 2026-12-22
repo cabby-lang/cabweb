@@ -50,6 +50,9 @@ use time
 use json
 use secrets
 use bytes
+use os
+use shell
+use images
 
 const double GAP = 10.0
 const double TABS_H = 48.0
@@ -75,6 +78,7 @@ const str I_MASK = "M3 12c3-5 15-5 18 0M6 12a3 3 0 1 0 6 0M12 12a3 3 0 1 0 6 0"
 const str I_SEARCH = "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5"
 const str I_FOLDER = "M3 7h6l2 2h10v10H3z"
 const str I_SCREEN = "M3 5h18v12H3zM8 21h8M12 17v4"
+const str I_GLOBE = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"
 const str I_UP = "M6 15l6-6 6 6"
 const double SHELF_H = 52.0
 const str I_DOWN_ONE = "M6 9l6 6 6-6"
@@ -89,6 +93,13 @@ object tab {
 	str FormSite       // the site whose sign-in form the page has ("": none)
 	bool Fresh         // and whether it's for a new password
 	bool Details       // the page has a form asking who you are and where (a name, an address)
+	long Number        // its own, for its picture's file (kept as tabs come and go)
+	str Shot           // a picture of its page, for the tab cards ("" till there is one)
+	int ShotWidth
+	int ShotHeight
+	bool Shooting      // one's being drawn
+	str Title          // its title, as it was last (a change in the background: it wants you)
+	bool Calls         // in the background, its title changed: a new message, a reply ("(2) Inbox")
 }
 
 object browser : gtk.window {
@@ -125,6 +136,7 @@ object browser : gtk.window {
 	long SwitchAt          // the card chosen, in SwitchShown
 	list long SwitchShown  // the tabs the typing finds, by their place
 	list bool Seen         // each tab's been looked at since it opened (a new one in the background: not yet)
+	long TabsMade          // (each tab's number, for its picture's file)
 	gtk.canvas Shelf       // the downloads: a strip under the bar, while there are ones to show
 	bool ShelfOn
 	long ShelfFrom         // (the downloads before it, put away: not on it)
@@ -195,6 +207,8 @@ object browser : gtk.window {
 			after time.seconds(2), sync_now
 			every time.minutes(10), sync_now
 		}
+		// (the tab shown, pictured now and then, for its card)
+		every time.seconds(4), picture_current
 		Hover = -1
 		Picked = -1
 		Strip = settings.get("cabweb", "tab_strip", "no") == "yes"
@@ -264,6 +278,8 @@ object browser : gtk.window {
 		while Seen.length < Tabs.length {
 			Seen.add false
 		}
+		TabsMade++
+		Tabs[I].Number = TabsMade
 		Tabs[I].Page.on_change changed
 		Tabs[I].Page.on_loaded loaded
 		Tabs[I].Page.on_new_view opened
@@ -299,6 +315,7 @@ object browser : gtk.window {
 			Seen.add false
 		}
 		Seen[I] = true
+		Tabs[I].Calls = false
 		for J in Tabs.length {
 			Tabs[J].Page.set_visible J == I && !Switching
 		}
@@ -320,6 +337,7 @@ object browser : gtk.window {
 			return
 		}
 		Tabs[I].Page.close
+		forget_shot I
 		Tabs.remove_at I
 		if I < Seen.length {
 			Seen.remove_at I
@@ -382,6 +400,25 @@ object browser : gtk.window {
 	void changed {
 		long I = calling
 		if I >= 0 {
+			// (a tab in the background, already looked at and loaded, whose
+			// title changes: a new message, a reply, a timer done; it wants you)
+			str T = Tabs[I].Page.title
+			if I != Current && T != Tabs[I].Title && Tabs[I].Title != "" && !Tabs[I].Page.loading && Tabs[I].Own == "" {
+				Tabs[I].Calls = true
+			}
+			Tabs[I].Title = T.copy
+			// (its picture, drawn: shown on its card)
+			if Tabs[I].Shooting && files.exists(shot_file(I)) {
+				Tabs[I].Shooting = false
+				str F = shot_file I
+				gtk.forget_picture F
+				Tabs[I].Shot = F.copy
+				Tabs[I].ShotWidth = images.file_width F
+				Tabs[I].ShotHeight = images.file_height F
+				if Switching {
+					Switcher.redraw
+				}
+			}
 			str A = Tabs[I].Page.address
 			if Tabs[I].Own != "" && A != "about:blank" {
 				Tabs[I].Own = ""
@@ -409,7 +446,56 @@ object browser : gtk.window {
 		// (the site's icon, kept: it often comes a moment after the page)
 		keep_icons
 		after time.seconds(2), keep_icons
+		after time.seconds(1), picture_current
 		Bar.redraw
+	}
+
+	// ---- pictures of the tabs' pages, for their cards: the one shown,
+	// drawn now and then (a page in the background isn't drawn), kept in
+	// memory's own folder (the runtime folder, gone as you log out: a
+	// private window's pages are never written to the disk)
+
+	str shots_folder const {
+		str Run = shell.has("XDG_RUNTIME_DIR") ? shell.get("XDG_RUNTIME_DIR") : "/tmp"
+		return Run + "/cabweb-tabs"
+	}
+
+	str shot_file long I const {
+		return shots_folder + "/" + os.pid.text + "-" + Tabs[I].Number.text + ".png"
+	}
+
+	void picture_current {
+		if Switching || Tabs.length == 0 || Tabs[Current].Shooting || Tabs[Current].Own != "" {
+			return
+		}
+		if Tabs[Current].Page.address == "" || Tabs[Current].Page.address == "about:blank" {
+			return
+		}
+		if !directories.exists(shots_folder) {
+			directories.make shots_folder
+		}
+		str F = shot_file Current
+		if files.exists F {
+			files.delete F
+		}
+		Tabs[Current].Shooting = true
+		Tabs[Current].Page.snapshot F, 520
+	}
+
+	// the window closed: its tabs' pictures gone
+	void forget_shots {
+		for I in Tabs.length {
+			forget_shot I
+		}
+	}
+
+	// a tab closed: its picture gone
+	void forget_shot long I {
+		str F = shot_file I
+		if files.exists F {
+			gtk.forget_picture F
+			files.delete F
+		}
 	}
 
 	// ---- sites' icons: each kept once, by its host, as a PNG, shown by
@@ -1521,14 +1607,17 @@ object browser : gtk.window {
 	// screen, where you are), or it opened there and hasn't been looked at
 	bool wants_you const {
 		for I in Tabs.length {
-			if I == Current {
-				continue
-			}
-			if Tabs[I].Page.asked != "" || (I < Seen.length && !Seen[I]) {
+			if I != Current && tab_wants_you(I) {
 				return true
 			}
 		}
 		return false
+	}
+
+	// a tab wants you: it asks something, it opened in the background and
+	// hasn't been looked at, or its title's changed while it was there
+	bool tab_wants_you long I const {
+		return Tabs[I].Page.asked != "" || (I < Seen.length && !Seen[I]) || Tabs[I].Calls
 	}
 
 	// Ctrl+Tab: the switcher (with a strip, as before: the next tab)
@@ -1744,9 +1833,10 @@ object browser : gtk.window {
 			Switcher.set_color accent
 			Switcher.fill_rectangle BoxX + 50.0 + Switcher.text_width(SwitchTyped), 34.0, 2.0, 22.0
 		}
-		// the cards: as many across as fit, 260 wide
+		// the cards: as many across as fit, 260 wide, each with a picture
+		// of its page (as it was last shown)
 		double CardW = 260.0
-		double CardH = 96.0
+		double CardH = 214.0
 		long Across = (long)((W - 40.0) / (CardW + 12.0))
 		Across = Across < 1 ? 1 : Across
 		double Left = (W - (double)Across * (CardW + 12.0) + 12.0) / 2.0
@@ -1762,10 +1852,10 @@ object browser : gtk.window {
 				Switcher.fill_round_rectangle X, Y, CardW, CardH, gtk.look.Radius
 				Switcher.set_color "@subtext"
 				Switcher.set_line_width 2.0
-				Switcher.path X + CardW / 2.0 - 12.0, Y + 24.0, 1.0, I_PLUS
+				Switcher.path X + CardW / 2.0 - 12.0, Y + CardH / 2.0 - 30.0, 1.0, I_PLUS
 				Switcher.set_font "Sans 13"
 				Switcher.set_color "@subtext"
-				Switcher.write X + CardW / 2.0 - Switcher.text_width("New tab") / 2.0, Y + 58.0, "New tab"
+				Switcher.write X + CardW / 2.0 - Switcher.text_width("New tab") / 2.0, Y + CardH / 2.0 + 4.0, "New tab"
 				sw_zone X, Y, CardW, CardH, "switch new", 0
 				continue
 			}
@@ -1780,7 +1870,7 @@ object browser : gtk.window {
 			if Tabs[I].Page.sharing_screen || Tabs[I].Page.using_camera || Tabs[I].Page.using_microphone {
 				Switcher.set_color "@danger"
 				Switcher.fill_circle X + 20.0, Y + 22.0, 6.0
-			} else if Tabs[I].Page.asked != "" || (I < Seen.length && !Seen[I]) {
+			} else if tab_wants_you I {
 				Switcher.set_color "@needs_you"
 				Switcher.fill_circle X + 20.0, Y + 22.0, 5.0
 			} else if Tabs[I].Page.loading {
@@ -1798,14 +1888,31 @@ object browser : gtk.window {
 			Switcher.clip X + 34.0, Y, CardW - 76.0, CardH
 			Switcher.write X + 34.0, Y + 14.0, page_title(I)
 			Switcher.unclip
+			// its page, as it was last shown: the top of it, as wide as the card
+			double PicX = X + 10.0
+			double PicY = Y + 42.0
+			double PicW = CardW - 20.0
+			double PicH = CardH - 42.0 - 34.0
+			Switcher.set_color On ? "@on_accent/20" : "@card"
+			Switcher.fill_round_rectangle PicX, PicY, PicW, PicH, 6.0
+			if Tabs[I].Shot != "" && Tabs[I].ShotWidth > 0 {
+				double Tall = PicW * (double)Tabs[I].ShotHeight / (double)Tabs[I].ShotWidth
+				Switcher.clip PicX, PicY, PicW, PicH
+				Switcher.image_fitted PicX, PicY, PicW, Tall, Tabs[I].Shot
+				Switcher.unclip
+			} else {
+				Switcher.set_color Soft
+				Switcher.set_line_width 2.0
+				Switcher.path PicX + PicW / 2.0 - 12.0, PicY + PicH / 2.0 - 12.0, 1.0, I_GLOBE
+			}
 			Switcher.set_font "Sans 12"
 			Switcher.set_color Soft
 			Switcher.clip X + 14.0, Y, CardW - 28.0, CardH
 			str A = Tabs[I].Own != "" ? "Cabweb" : shown_address(Tabs[I].Page.address)
-			Switcher.write X + 14.0, Y + 44.0, A
 			if I == Current {
-				Switcher.write X + 14.0, Y + 66.0, "Shown now"
+				A += " · shown now"
 			}
+			Switcher.write X + 14.0, Y + CardH - 26.0, A
 			Switcher.unclip
 			double CloseX = X + CardW - 34.0
 			if sw_hovered CloseX, Y + 10.0 {
@@ -1971,6 +2078,11 @@ object browser : gtk.window {
 			} else {
 				Bar.set_color On ? "@on_accent/40" : "@subtext/50"
 				Bar.fill_round_rectangle X + 10.0, 18.0, 12.0, 12.0, 3.0
+			}
+			// (it wants you: a dot at its icon's corner, as the tabs' button has)
+			if !On && tab_wants_you(I) {
+				Bar.set_color "@needs_you"
+				Bar.fill_circle X + 24.0, 14.0, 4.0
 			}
 			Bar.set_font On ? "Sans Bold 13" : "Sans 13"
 			Bar.set_color Ink
@@ -2518,5 +2630,6 @@ int main int Argc, str Argv[] {
 		}
 	}
 	B.run
+	B.forget_shots
 	return 0
 }
