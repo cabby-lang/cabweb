@@ -74,7 +74,10 @@ run() {
 	if [[ -n "$XDO" ]]; then
 		clicker=(sh -c 'w=$1; x=$2; shift 2; "$@" & sleep "$w"; eval "$x"; wait' sh "$XDO_WAIT" "$XDO")
 	fi
-	in_keyring timeout 120 xvfb-run -a -s "-screen 0 1400x900x24" "${clicker[@]}" env HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
+	# (on the virtual display alone: run from a desktop, WAYLAND_DISPLAY
+	# would put the window on the real screen, where the clicks aren't)
+	in_keyring timeout 120 xvfb-run -a -s "-screen 0 1400x900x24" "${clicker[@]}" env -u WAYLAND_DISPLAY GDK_BACKEND=x11 \
+		HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" \
 		XDG_CONFIG_HOME="$HOMEDIR/.config" XDG_CACHE_HOME="$HOMEDIR/.cache" GSK_RENDERER=cairo GDK_DISABLE=gl \
 		GDK_DEBUG=gl-disable GTK_A11Y=none NO_AT_BRIDGE=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 \
 		"${gui_env[@]}" CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" \
