@@ -239,6 +239,23 @@ if [[ $HAVE_KEYRING == 1 && -x "$SYNCER" ]] && command -v cabby > /dev/null; the
 	check "synced: removed" "0" "$(sql 'SELECT count(*) FROM bookmarks WHERE deleted = 0')"
 	check "server: sealed" "0" "$(cat "$SYNC_DIR"/accounts/*/*.json | grep -c -e demo.html -e s3cret -e alice)"
 
+	# a household (CabLife's family calendar): made by one account, an
+	# invitation put; another joins with it (once), and both read and change
+	# what it keeps; the one who joined leaves, and can't any more
+	if command -v curl > /dev/null; then
+		OTHER=$("$SYNCER" new-account --folder "$SYNC_DIR" | sed -n 3p | tr -d ' ')
+		U=http://localhost:$SYNC_PORT
+		HID=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" "$U/v1/households" | sed 's/.*"id":"\([^"]*\)".*/\1/')
+		curl -s -X PUT -H "Authorization: Bearer $TOKEN" -d '{"wrapped":"sealed-key"}' "$U/v1/households/$HID/invites/lookup-for-the-test" > /dev/null
+		check "household: not a member yet" "404" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $OTHER" "$U/v1/h/$HID/cablife")"
+		check "household: joined" "sealed-key" "$(curl -s -X POST -H "Authorization: Bearer $OTHER" "$U/v1/join/lookup-for-the-test" | sed 's/.*"wrapped":"\([^"]*\)".*/\1/')"
+		check "household: an invitation's once" "404" "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $OTHER" "$U/v1/join/lookup-for-the-test")"
+		curl -s -X PUT -H "Authorization: Bearer $OTHER" -d '{"version":0,"data":"ours"}' "$U/v1/h/$HID/cablife" > /dev/null
+		check "household: shared" '{"version":1,"data":"ours"}' "$(curl -s -H "Authorization: Bearer $TOKEN" "$U/v1/h/$HID/cablife")"
+		curl -s -X DELETE -H "Authorization: Bearer $OTHER" "$U/v1/households/$HID/me" > /dev/null
+		check "household: left" "404" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $OTHER" "$U/v1/h/$HID/cablife")"
+	fi
+
 	# a third computer, joined as a person does: the menu's Sync page, the
 	# first's sync code pasted in (typed, here), Join; it has the history
 	if [[ $CLICKS == 1 ]] && command -v xclip > /dev/null; then
