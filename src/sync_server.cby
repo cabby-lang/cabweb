@@ -32,6 +32,23 @@
 // ~/.local/share/cabweb-sync/accounts (or --folder), each named by its
 // token's SHA-256, so the tokens themselves are kept nowhere on the server.
 //
+// Public sign-up (off unless FOLDER/public.json says how): anyone may
+// make an account from a web page (Cabby's, on GitHub Pages), as on a
+// public server that isn't yours. Each step is one a bot can't easily
+// take: the page's Cloudflare Turnstile check, verified here; then a code
+// emailed to them, which they type back; then the account. Their sync key
+// is made in their browser and never sent here, so what they keep is as
+// sealed as on your own server. Accounts made so have a quota, and each
+// email one account.
+//
+//	POST /v1/public/signup   {"email", "turnstile"}: a code emailed (30 minutes)
+//	POST /v1/public/confirm  {"email", "code"}: {"token": "..."}, the account's
+//	DELETE /v1/account       (the token's) the account, and all it keeps, gone
+//
+// public.json: {"turnstile_secret", "mail_command" (sent the message on its
+// input: "msmtp -t", say), "from", "allow_origin" (the page's site),
+// "quota_mb" (20), "accounts" (500: the most), "signups_an_hour" (30)}.
+//
 // It's plain HTTP unless it's given a certificate (--cert, --key). On your
 // own network, or over Tailscale, that's fine: what's sent is sealed
 // already. For the internet, give it a certificate, or put Caddy in front.
@@ -52,6 +69,213 @@ const long MOST = 64000000      // the largest blob kept (64 MB): history and pa
 object sync_server {
 	networks.web_server Web
 	str Folder
+	json Public               // public.json: sign-up's settings (empty: no sign-up)
+	list long SignupsAt       // (the last hour's, for signups_an_hour)
+	str TurnstileAt = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+
+	bool public_on const {
+		return Public.is_lookup && Public["turnstile_secret"].str_or("").length > 0 && Public["mail_command"].str_or("").length > 0
+	}
+
+	// ---- public sign-up
+
+	// the person's address: the proxy's word for it, when it's one on
+	// this computer (Tailscale Funnel's, Caddy's)
+	str asker {
+		str A = Web.address
+		if A == "127.0.0.1" || A == "::1" {
+			str F = Web.header "X-Forwarded-For"
+			if F.length > 0 {
+				return F.split(",")[0].trim
+			}
+		}
+		return A
+	}
+
+	bool looks_like_email const str &E const {
+		long At = E.find "@"
+		if At < 1 || E.length > 254 || E.contains(" ") || E.contains("\n") || E.contains("\r") || E.contains(",") || E.contains(";") {
+			return false
+		}
+		str Domain = E[At + 1 to]
+		return Domain.contains(".") && !Domain.contains("@") && !Domain.starts_with(".") && !Domain.ends_with(".")
+	}
+
+	// (each email's: its pending code, and whether it has an account; named
+	// by its SHA-256, so the addresses aren't kept here)
+	str email_name const str &Email const {
+		return hashes.sha256 "cabweb-sync email " + Email.lower.trim
+	}
+
+	bool human const str &Token {
+		if Token.length == 0 || Token.length > 4096 {
+			return false
+		}
+		networks.request R = networks.request_to TurnstileAt
+		R.set_method "POST"
+		json Ask = json.lookup
+		Ask["secret"] = Public["turnstile_secret"].str_or ""
+		Ask["response"] = Token.copy
+		Ask["remoteip"] = asker
+		R.set_json Ask
+		R.set_timeout 10
+		if R.send != 200 {
+			return false
+		}
+		str Said = R.answer
+		if !json.can_read(Said) {
+			return false
+		}
+		return json.read(Said)["success"].bool_or false
+	}
+
+	void public_answer const str &P {
+		str Origin = Public["allow_origin"].str_or "*"
+		Web.add_header "Access-Control-Allow-Origin", Origin
+		Web.add_header "Access-Control-Allow-Headers", "Content-Type, Authorization"
+		Web.add_header "Access-Control-Allow-Methods", "POST, GET, PUT, DELETE, OPTIONS"
+		Web.add_header "Cache-Control", "no-store"
+		if Web.method == "OPTIONS" {
+			Web.send 204, "text/plain", ""
+			return
+		}
+		if Web.method != "POST" || Web.body.length > 8192 || !json.can_read(Web.body) {
+			Web.send_status 400, "That isn't a sign-up."
+			return
+		}
+		json Sent = json.read Web.body
+		str Email = Sent["email"].str_or("").trim.lower
+		if !looks_like_email(Email) {
+			Web.send_status 400, "That isn't an email address."
+			return
+		}
+		str Name = email_name Email
+		directories.make Folder + "/pending"
+		directories.make Folder + "/emails"
+		str Pending = Folder + "/pending/" + Name
+		long Now = (long)time.now / 1000000000
+		if P == "/v1/public/signup" {
+			// (no more than so many an hour, from anyone)
+			list long Recent
+			for T in SignupsAt {
+				if T > Now - 3600 {
+					Recent.add T
+				}
+			}
+			SignupsAt = Recent
+			if SignupsAt.length >= Public["signups_an_hour"].long_or(30) || accounts_made >= Public["accounts"].long_or(500) {
+				Web.send_status 503, "Sign-up's resting: try again later."
+				return
+			}
+			if !human(Sent["turnstile"].str_or("")) {
+				Web.send_status 403, "The check that you're a person didn't pass: try again."
+				return
+			}
+			// (one code each ten minutes, for an address)
+			if files.exists Pending {
+				json Was = json.read files.read(Pending)
+				if Was["sent"].long_or(0) > Now - 600 {
+					Web.send_status 429, "A code's been sent already: look for it (and in Junk)."
+					return
+				}
+			}
+			if files.exists Folder + "/emails/" + Name {
+				// (said as if a code were sent: whether an address has an
+				// account isn't told; the email says so instead)
+				send_mail Email, "Your Cabweb sync account", "There's a Cabweb sync account for this email already. If it wasn't you who asked, nothing's changed."
+				SignupsAt.add Now
+				json Ok = json.lookup
+				Ok["ok"] = true
+				Web.send_json Ok
+				return
+			}
+			str Code = sign_up_code
+			json Keep = json.lookup
+			Keep["code"] = hashes.sha256 "cabweb-sync code " + Code
+			Keep["sent"] = Now
+			Keep["until"] = Now + 1800
+			Keep["tries"] = 0
+			files.write Pending, Keep.text
+			if !send_mail(Email, "Your Cabweb sync code: " + Code, "Your code for Cabweb sync is " + Code + "\n\nType it on the page you asked from, within 30 minutes. If it wasn't you who asked, ignore this: nothing's made without it.") {
+				files.delete Pending
+				Web.send_status 502, "The email couldn't be sent: try again later."
+				return
+			}
+			SignupsAt.add Now
+			json Ok = json.lookup
+			Ok["ok"] = true
+			Web.send_json Ok
+			return
+		}
+		if P == "/v1/public/confirm" {
+			if !files.exists(Pending) {
+				Web.send_status 404, "Ask for a code first."
+				return
+			}
+			json Was = json.read files.read(Pending)
+			long Tries = Was["tries"].long_or(0) + 1
+			if Was["until"].long_or(0) < Now || Tries > 5 {
+				files.delete Pending
+				Web.send_status 410, "That code's run out: ask for another."
+				return
+			}
+			str Code = Sent["code"].str_or("").trim.upper.replace(" ", "").replace "-", ""
+			if hashes.sha256("cabweb-sync code " + Code) != Was["code"].str_or("") {
+				Was["tries"] = Tries
+				files.write Pending, Was.text
+				Web.send_status 403, "That isn't the code: try again."
+				return
+			}
+			files.delete Pending
+			str Token = secrets.random_text 43
+			directories.make account_folder(Token)
+			files.write account_folder(Token) + "/public", Name + "\n"
+			files.write Folder + "/emails/" + Name, hashes.sha256(Token) + "\n"
+			json Answer = json.lookup
+			Answer["token"] = Token
+			Web.send_json Answer
+			return
+		}
+		Web.send_not_found
+	}
+
+	// a code to type: eight of letters and digits that can't be mistaken
+	str sign_up_code {
+		str Letters = "ACDEFGHJKMNPQRTUVWXY34679"
+		str Out = ""
+		str Random = secrets.random_text 64
+		for I in 8 {
+			long N = (long)Random[I] % Letters.length
+			Out += Letters[N to N]
+		}
+		return Out
+	}
+
+	// an email sent, by the mail command (sendmail's way: the message on its input)
+	bool send_mail const str &To, const str &Subject, const str &Body {
+		str From = Public["from"].str_or "cabweb-sync@localhost"
+		str Message = "From: Cabweb sync <" + From + ">\nTo: " + To + "\nSubject: " + Subject + "\nContent-Type: text/plain; charset=utf-8\n\n" + Body + "\n"
+		str Said = shell.run_with "{ " + Public["mail_command"].str_or("false") + "\n} >/dev/null 2>&1; echo \"sent:$?\"", Message
+		return Said.trim.ends_with "sent:0"
+	}
+
+	long accounts_made {
+		if !directories.exists(Folder + "/emails") {
+			return 0
+		}
+		return directories.list(Folder + "/emails").length
+	}
+
+	// how much an account keeps (its blobs), for a public one's quota
+	long kept_by const str &Where {
+		long All = 0
+		for F in directories.list Where {
+			if F.ends_with ".json" {
+				All += files.size Where + "/" + F
+			}
+		}
+		return All
+	}
 
 	str household_folder const str &Id const {
 		return Folder + "/households/" + Id
@@ -201,6 +425,14 @@ object sync_server {
 	}
 
 	void answer {
+		str P0 = Web.path
+		if public_on && (P0.starts_with("/v1/public/") || Web.method == "OPTIONS") {
+			public_answer P0
+			return
+		}
+		if public_on {
+			Web.add_header "Access-Control-Allow-Origin", Public["allow_origin"].str_or("*")
+		}
 		Web.add_header "Cache-Control", "no-store"
 		str Where = account
 		if Where == "" {
@@ -209,6 +441,24 @@ object sync_server {
 		}
 		str P = Web.path
 		if P == "/v1/" || P == "/v1" {
+			json Ok = json.lookup
+			Ok["ok"] = true
+			Web.send_json Ok
+			return
+		}
+		if P == "/v1/account" && Web.method == "DELETE" {
+			// (the account, and what it keeps, gone; its email freed)
+			str Public1 = Where + "/public"
+			if files.exists Public1 {
+				str Name = files.read(Public1).trim
+				if files.exists Folder + "/emails/" + Name {
+					files.delete Folder + "/emails/" + Name
+				}
+			}
+			for F in directories.list Where {
+				files.delete Where + "/" + F
+			}
+			directories.remove Where
 			json Ok = json.lookup
 			Ok["ok"] = true
 			Web.send_json Ok
@@ -255,6 +505,11 @@ object sync_server {
 				Web.send_status 400, "That isn't something to keep."
 				return
 			}
+			// (a public account's: no more than its quota)
+			if files.exists(Where + "/public") && kept_by(Where) + Body.length > Public["quota_mb"].long_or(20) * 1000000 {
+				Web.send_status 413, "That's more than this server keeps for an account."
+				return
+			}
 			json Sent = json.read Body
 			long Was = Sent["version"].long_or(-1)
 			long Now = 0
@@ -288,6 +543,14 @@ object sync_server {
 			return
 		}
 		directories.make Folder + "/accounts"
+		str Settings = Folder + "/public.json"
+		if files.exists(Settings) && json.can_read(files.read(Settings)) {
+			Public = json.read files.read(Settings)
+			if shell.has "CABWEB_SYNC_TURNSTILE" {
+				// (a test's: its own pretend Turnstile)
+				TurnstileAt = shell.get "CABWEB_SYNC_TURNSTILE"
+			}
+		}
 		if Cert != "" {
 			Web.set_certificate Cert, Key
 		}
@@ -298,6 +561,9 @@ object sync_server {
 			Web.listen Port
 		}
 		println "cabweb-sync: keeping", Folder, "on port", Web.port, Cert != "" ? "(HTTPS)" : "(HTTP: sealed already)"
+		if public_on {
+			println "cabweb-sync: anyone may sign up (public.json), from " + Public["allow_origin"].str_or("anywhere")
+		}
 		events.run
 	}
 
