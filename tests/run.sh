@@ -267,5 +267,14 @@ else
 	echo "(syncing skipped: it needs a keyring, cabweb-sync and cabby)"
 fi
 
+# public sign-up (public.json): no keyring or window needed
+if [[ -x "$SYNCER" ]] && command -v curl > /dev/null; then
+	if "$HERE/run_public.sh" "$SYNCER"; then
+		pass=$((pass+1))
+	else
+		fail=$((fail+1)); echo "FAIL public sign-up (above)"
+	fi
+fi
+
 echo "cabweb ($WINDOWS windows): $pass passed, $fail failed"
 [[ $fail -eq 0 ]]

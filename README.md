@@ -193,6 +193,45 @@ How it works:
   is already locked. For the internet, give it a certificate, or put Caddy
   in front of it. `--here` keeps it to the same computer.
 
+### A public server: anyone may sign up
+
+A sync server can also be open to others, for people who'd rather not run
+their own: they sign up on a web page (Cabby's site, `/sync/`), with three
+checks a bot can't easily pass. First Cloudflare Turnstile (free), checked
+by the server; then a code emailed to them, typed back; then the account,
+one for each email address (kept only as a fingerprint). Their sync key is
+made in their browser and never sent, so it's as sealed as your own. Each
+account has a quota, and **DELETE /v1/account** takes it, and everything
+it keeps, away.
+
+It's off until the server's folder has a `public.json`:
+
+```json
+{
+	"turnstile_secret": "0x4AAAA...",
+	"mail_command": "msmtp -t",
+	"from": "sync@your-domain.example",
+	"allow_origin": "https://cabby-lang.github.io",
+	"quota_mb": 20,
+	"accounts": 500,
+	"signups_an_hour": 30
+}
+```
+
+- **turnstile_secret**: from Cloudflare's dashboard (Turnstile, Add widget,
+  for `cabby-lang.github.io`): its secret key here, its site key in the
+  website's `sync.json`, beside the server's address.
+- **mail_command**: sends an email given on its input, as `sendmail` does.
+  `msmtp -t`, set up with a free email provider's SMTP server (its
+  `~/.msmtprc`), is enough.
+- **allow_origin**: the page's site, so its browser may ask the server.
+
+The server has to be reachable over HTTPS (the page is). At no cost:
+**Tailscale Funnel** from a computer at home (`tailscale funnel --bg 8471`
+gives it a fixed `https://your-computer.your-tailnet.ts.net` address), or
+an **Oracle Cloud Always Free** server, with Caddy in front for HTTPS.
+The address goes in the website's `sync.json`.
+
 ## Coming next
 
 - **Syncing settings** as well (the search, the home page).
