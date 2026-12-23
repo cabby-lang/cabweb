@@ -55,9 +55,32 @@ adb exec-out screencap -p > shots/android-site.png
 echo "--- example.com typed in"
 python3 "$LOOK" shots/android-site.png || true
 words | tee shots/android-words.txt
+# tabs: three more (Ctrl+T, a keyboard's), then five closed (Ctrl+W):
+# the last closed is a new one in its place, and Cabweb still runs
+adb logcat -b crash -c 2>/dev/null
+for i in 1 2 3; do
+	adb shell input keycombination 113 48   # (Ctrl+T)
+	sleep 3
+done
+adb exec-out screencap -p > shots/android-tabs.png
+echo "--- three more tabs"
+python3 "$LOOK" shots/android-tabs.png | head -14 || true
+for i in 1 2 3 4 5; do
+	adb shell input keycombination 113 51   # (Ctrl+W)
+	sleep 2
+done
+sleep 3
+adb exec-out screencap -p > shots/android-closed.png
+echo "--- every tab closed"
+python3 "$LOOK" shots/android-closed.png | head -14 || true
+adb logcat -d -b crash > shots/android-crash.txt 2>/dev/null
 adb logcat -d > shots/android-logcat.txt
 grep -E " cabby |org\.cabby\.cabweb| F DEBUG" shots/android-logcat.txt | grep -v "glBind\|uiautomator" | tail -60
 fail=0
 adb shell pidof org.cabby.cabweb >/dev/null && echo "ok: Cabweb runs" || { echo "MISSING: Cabweb isn't running"; fail=1; }
+adb shell pidof org.cabby.cabweb >/dev/null && echo "ok: Cabweb runs after every tab's closed" || { echo "MISSING: Cabweb, after every tab's closed"; fail=1; }
+if grep -q "org.cabby.cabweb" shots/android-crash.txt 2>/dev/null; then
+	echo "MISSING: no crash closing tabs:"; tail -40 shots/android-crash.txt; fail=1
+fi
 grep -q "Example Domain" shots/android-words.txt && echo "ok: example.com shown" || { echo "MISSING: example.com's page, on the screen"; fail=1; }
 exit $fail

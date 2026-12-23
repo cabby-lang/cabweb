@@ -44,7 +44,8 @@ cabweb --private [ADDRESS]
 - **Private windows.** Ctrl+Shift+P, or `cabweb --private`. Nothing from a
   private window is kept: no history, and no cookies or sign-ins once it's
   closed. Its tabs share nothing with any other window. It's mauve, so you
-  can tell it apart.
+  can tell it apart, and its glasses (and the word Private, with room)
+  sit first in the address bar, and by the tabs' switcher.
 - **How pages reach you.** The shield in the address bar shows the
   computer's VPNs (NetworkManager's: WireGuard, OpenVPN) and turns them on
   and off. A private window can also send its own pages through Tor, or
@@ -98,6 +99,7 @@ cabweb --private [ADDRESS]
   the folder. It goes a little while after the last ends. Ctrl+J shows
   them all.
 - **The menu** (☰) is a card under its button, everything in it a row.
+  A click anywhere else (the page too) puts it away, as does Escape.
   **Add to home screen** puts the page in your launcher (a `.desktop`
   file opening it in Cabweb, with the site's icon), or on a phone's home
   screen.
@@ -247,6 +249,9 @@ others (Android keeps one store of them for an app), their proxy isn't
 used, and the VPN card has nothing to turn on (there's no
 NetworkManager). A page added to the home screen opens in a new tab,
 even while Cabweb's open, and the phone's Back button leaves the tabs'
-switcher for the tab you were on, or puts the menu away.
+switcher for the tab you were on, or puts the menu away. The menu's
+bigger on a phone, over the rest dimmed: a tap away puts it away.
+Closing the last tab leaves a new one in its place, rather than closing
+Cabweb.
 CI builds it and runs it in Android's emulator, with a site typed into
-the address bar.
+the address bar, then tabs opened and every one closed.
