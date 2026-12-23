@@ -323,6 +323,7 @@ object browser : gtk.window {
 			close_find
 		}
 		Editing = ""
+		Bar.set_typing false
 		Tabs[I].Page.focus
 		retitle
 		Bar.redraw
@@ -1157,6 +1158,7 @@ object browser : gtk.window {
 
 	void go_to const str &Typed {
 		Editing = ""
+		Bar.set_typing false
 		Row = ""
 		Tabs[Current].Own = ""
 		Tabs[Current].Page.go address_for(Typed, Search)
@@ -1192,6 +1194,7 @@ object browser : gtk.window {
 
 	void edit_address {
 		Editing = "address"
+		Bar.set_typing true   // (a phone's keyboard, while it's typed in)
 		str A = Tabs[Current].Page.address
 		Edit.start Tabs[Current].Own != "" || A == "about:blank" ? "" : A
 		Suggested.clear
@@ -1206,6 +1209,7 @@ object browser : gtk.window {
 	void find_key {
 		Row = "find"
 		Editing = "find"
+		Bar.set_typing true   // (a phone's keyboard, while it's typed in)
 		Edit.start Finding
 		Bar.focus_part 0
 		Bar.redraw
@@ -1216,6 +1220,7 @@ object browser : gtk.window {
 		Finding = ""
 		Row = ""
 		Editing = ""
+		Bar.set_typing false
 	}
 
 	void new_tab_key {
@@ -1344,6 +1349,7 @@ object browser : gtk.window {
 				close_find
 			}
 			Editing = ""
+			Bar.set_typing false
 			Suggested.clear
 			Tabs[Current].Page.focus
 		} else if K == "backspace" {
@@ -1415,6 +1421,7 @@ object browser : gtk.window {
 		long N = ZoneIndex[Z]
 		if What != "address" && Editing == "address" {
 			Editing = ""
+			Bar.set_typing false
 		}
 		if What == "tabs" {
 			open_switcher
@@ -1641,6 +1648,7 @@ object browser : gtk.window {
 		SwitchTyped = ""
 		SwitchAt = 0
 		Editing = ""
+		Bar.set_typing false
 		switch_filter
 		for J in Tabs.length {
 			Tabs[J].Page.set_visible false
@@ -2129,31 +2137,49 @@ object browser : gtk.window {
 		bool Loading = Tabs[Current].Page.loading
 		bool Secure = Tabs[Current].Page.is_secure
 		double Zoom = Tabs[Current].Page.zoom
-		button L + 6.0, Y + 7.0, I_BACK, "back", CanBack
-		button L + 46.0, Y + 7.0, I_FORWARD, "forward", CanForward
-		if Loading {
-			button L + 86.0, Y + 7.0, I_STOP, "stop", true
-		} else {
-			button L + 86.0, Y + 7.0, I_RELOAD, "reload", true
+		// (a narrow window, a phone's: the address keeps its room, and home,
+		// how pages reach you and, narrower still, forward give theirs up;
+		// the downloads' button only while there are any)
+		bool Narrow = W < 640.0
+		bool Narrowest = W < 460.0
+		double X = L + 6.0
+		button X, Y + 7.0, I_BACK, "back", CanBack
+		X += 40.0
+		if !Narrowest {
+			button X, Y + 7.0, I_FORWARD, "forward", CanForward
+			X += 40.0
 		}
-		button L + 126.0, Y + 7.0, I_HOME, "home", true
+		if Loading {
+			button X, Y + 7.0, I_STOP, "stop", true
+		} else {
+			button X, Y + 7.0, I_RELOAD, "reload", true
+		}
+		X += 40.0
+		if !Narrow {
+			button X, Y + 7.0, I_HOME, "home", true
+			X += 40.0
+		}
 		// on the right: how pages reach you, the downloads, the menu
 		double Right = W - 6.0 - 36.0
 		button Right, Y + 7.0, I_MENU, "menu", true
-		Right -= 40.0
-		button Right, Y + 7.0, I_DOWN, "downloads", true
-		if web.downloads > 0 && !web.download_done(web.downloads - 1) && !web.download_failed(web.downloads - 1) {
-			Bar.set_color accent
-			Bar.fill_rectangle Right + 6.0, Y + 39.0, 24.0 * web.download_progress(web.downloads - 1), 3.0
+		if !Narrow || web.downloads > 0 {
+			Right -= 40.0
+			button Right, Y + 7.0, I_DOWN, "downloads", true
+			if web.downloads > 0 && !web.download_done(web.downloads - 1) && !web.download_failed(web.downloads - 1) {
+				Bar.set_color accent
+				Bar.fill_rectangle Right + 6.0, Y + 39.0, 24.0 * web.download_progress(web.downloads - 1), 3.0
+			}
 		}
-		str Via = via_name
-		Bar.set_font "Sans 13"
-		double ViaW = Bar.text_width(Via) + 48.0
-		Right -= ViaW + 6.0
-		bool Through = Via != "Direct"
-		chip Right, Y + 9.0, Via, I_SHIELD, "via", 0, Through ? "@good" : "@field", Through ? "@on_accent" : "@subtext"
+		if !Narrow {
+			str Via = via_name
+			Bar.set_font "Sans 13"
+			double ViaW = Bar.text_width(Via) + 48.0
+			Right -= ViaW + 6.0
+			bool Through = Via != "Direct"
+			chip Right, Y + 9.0, Via, I_SHIELD, "via", 0, Through ? "@good" : "@field", Through ? "@on_accent" : "@subtext"
+		}
 		// the address
-		double FieldX = L + 172.0
+		double FieldX = X + 6.0
 		double FieldW = Right - 8.0 - FieldX
 		bool Typing = Editing == "address"
 		Bar.set_color "@field"
