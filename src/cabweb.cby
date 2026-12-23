@@ -8,7 +8,8 @@
 //
 // The bar is three cards: the tabs; going back and forth, the address,
 // how pages reach you and the menu; and a row that's the bookmarks, or
-// what's being found, the menu, the downloads, or what a page is asking.
+// what's being found, or what a page is asking. The menu and the
+// downloads are a card floating under their buttons.
 //
 // Keys:
 //	Ctrl+L          the address (type an address, or words to search for)
@@ -53,6 +54,7 @@ use bytes
 use os
 use shell
 use images
+use desktop
 
 const double GAP = 10.0
 const double TABS_H = 48.0
@@ -80,7 +82,6 @@ const str I_FOLDER = "M3 7h6l2 2h10v10H3z"
 const str I_SCREEN = "M3 5h18v12H3zM8 21h8M12 17v4"
 const str I_GLOBE = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"
 const str I_UP = "M6 15l6-6 6 6"
-const double SHELF_H = 52.0
 const str I_DOWN_ONE = "M6 9l6 6 6-6"
 
 const str MAUVE = "#cba6f7"       // a private window's accent
@@ -137,20 +138,31 @@ object browser : gtk.window {
 	list long SwitchShown  // the tabs the typing finds, by their place
 	list bool Seen         // each tab's been looked at since it opened (a new one in the background: not yet)
 	long TabsMade          // (each tab's number, for its picture's file)
-	gtk.canvas Shelf       // the downloads: a strip under the bar, while there are ones to show
-	bool ShelfOn
+	gtk.canvas Shelf       // a card floating under a button of the bar: the menu, or the downloads
+	str Pop                // which: "menu", "downloads", or "" (put away)
+	double MenuAt          // (where the menu's and the downloads' buttons are on the bar, as drawn last)
+	double DownloadsAt
 	long ShelfFrom         // (the downloads before it, put away: not on it)
 	list double ShelfX     // its places: where, what, and which download
+	list double ShelfY
 	list double ShelfW
+	list double ShelfH
 	list str ShelfWhat
 	list long ShelfN
-	long ShelfHover = -1
+	long PopHover = -1
 	long DownloadsSeen     // (how many have started: one new is looked at)
 	list long DlBytes      // (each one's bytes, and when, last drawn: how fast it's coming)
 	list long DlAt
 	list double DlSpeed    // (bytes a second, smoothed)
 	long AllDoneAt         // (when the last ended: the strip goes a while after, if the pointer isn't on it)
 	str ShelfNote          // ("Already downloading: …", for a while)
+	// on a phone (one window): the private tabs are a second set of them in
+	// this one, and the ones not shown wait here
+	list tab OtherTabs
+	list bool OtherSeen
+	long OtherCurrent
+	web.session OtherSession
+	bool PrivateMade
 	gtk.canvas Switcher    // the switcher: a canvas of its own, as big as the window, shown in the bar's and the page's place
 	list double SwX
 	list double SwY
@@ -219,12 +231,12 @@ object browser : gtk.window {
 		Bar.on_key keyed
 		on_focus focused
 		Bar.set_description "Cabweb's tabs, address and buttons"
-		Shelf = add_canvas 0, (int)SHELF_H
-		Shelf.set_visible false
+		Shelf = add_floating_canvas 300, 100
 		Shelf.on_draw draw_shelf
+		Shelf.on_key shelf_keyed
 		Shelf.on_click shelf_clicked
 		Shelf.on_mouse_move shelf_moved
-		Shelf.set_description "Cabweb's downloads"
+		Shelf.set_description "Cabweb's menu or downloads"
 		Switcher = add_canvas 0, 0
 		Switcher.set_visible false
 		Switcher.on_draw draw_switcher
@@ -233,6 +245,8 @@ object browser : gtk.window {
 		Switcher.on_key switcher_keyed
 		Switcher.set_description "Cabweb's tabs: type to find one"
 		web.on_download downloaded
+		// (a page on the home screen tapped while Cabweb's open, on a phone)
+		every time.seconds(1), anything_opened
 		add_shortcut "ctrl+l", edit_address
 		add_shortcut "ctrl+t", new_tab_key
 		add_shortcut "ctrl+w", close_tab_key
@@ -334,6 +348,18 @@ object browser : gtk.window {
 			return
 		}
 		if Tabs.length == 1 {
+			// (a phone's private tabs, the last closed: the usual ones again)
+			if gtk.one_window && Private && OtherTabs.length > 0 {
+				Tabs[I].Page.close
+				forget_shot I
+				Tabs.remove_at I
+				Seen.clear
+				Current = 0
+				private_tabs
+				// (and what they kept with them goes: the next are a new session)
+				PrivateMade = false
+				return
+			}
 			close
 			return
 		}
@@ -900,13 +926,13 @@ object browser : gtk.window {
 				Any = true
 			}
 		}
-		if !Any && AllDoneAt == 0 && ShelfOn {
+		if !Any && AllDoneAt == 0 && shelf_on {
 			AllDoneAt = gtk.now_ms
 			after time.seconds(12), shelf_tidy
 		} else if Any {
 			AllDoneAt = 0
 		}
-		if ShelfOn {
+		if shelf_on {
 			Shelf.redraw
 		}
 		for I in Tabs.length {
@@ -917,21 +943,89 @@ object browser : gtk.window {
 		Bar.redraw
 	}
 
-	// ---- the downloads' strip
+	// ---- the card under a button: the menu, or the downloads
+
+	bool shelf_on const {
+		return Pop == "downloads"
+	}
 
 	void show_shelf {
-		if !ShelfOn {
-			ShelfOn = true
-			Shelf.set_visible !Switching
-		}
 		AllDoneAt = 0
-		Shelf.redraw
+		show_pop "downloads"
 	}
 
 	void hide_shelf {
-		ShelfOn = false
-		Shelf.set_visible false
+		if Pop == "downloads" {
+			hide_pop
+		}
 		ShelfFrom = web.downloads
+	}
+
+	void show_pop const str &Kind {
+		Pop = Kind.copy
+		PopHover = -1
+		place_pop
+		Shelf.set_visible !Switching
+		if Kind == "menu" {
+			// (its keys: Escape, a phone's Back, puts it away)
+			Shelf.focus
+		}
+		Shelf.redraw
+		Bar.redraw
+	}
+
+	void hide_pop {
+		bool Had = Pop == "menu"
+		Pop = ""
+		Shelf.set_visible false
+		if Had && Tabs.length > 0 {
+			Tabs[Current].Page.focus
+		}
+		Bar.redraw
+	}
+
+	void shelf_keyed {
+		str K = Shelf.key
+		if K == "escape" {
+			hide_pop
+		}
+	}
+
+	// the card's size: the menu's rows, or the downloads' (the newest five)
+	double pop_w const {
+		double Room = (double)Bar.width
+		double W = Pop == "menu" ? 270.0 : 420.0
+		return W > Room ? Room : W
+	}
+
+	long pop_rows const {
+		if Pop == "menu" {
+			return menu_items.length
+		}
+		long N = web.downloads - ShelfFrom
+		return N > 5 ? 5 : (N < 0 ? 0 : N)
+	}
+
+	double pop_h const {
+		if Pop == "menu" {
+			return 12.0 + 40.0 * (double)pop_rows
+		}
+		return 56.0 + 56.0 * (double)pop_rows + (pop_rows == 0 ? 36.0 : 0.0)
+	}
+
+	// it floats under its button, its right edge the button's
+	void place_pop {
+		if Pop == "" {
+			return
+		}
+		double W = pop_w
+		double Edge = (Pop == "menu" ? MenuAt : DownloadsAt) + 36.0
+		double X = Edge - W
+		if X < 0.0 {
+			X = 0.0
+		}
+		// (the bar's in the window's margin: 10 points in)
+		Shelf.float_at (int)(X + 10.0), (int)(nav_top + NAV_H + 14.0), (int)W, (int)pop_h
 	}
 
 	void clear_note {
@@ -939,12 +1033,12 @@ object browser : gtk.window {
 		Shelf.redraw
 	}
 
-	// a while after the last ended, the strip goes (not while the pointer's on it)
+	// a while after the last ended, the card goes (not while the pointer's on it)
 	void shelf_tidy {
-		if !ShelfOn || AllDoneAt == 0 {
+		if !shelf_on || AllDoneAt == 0 {
 			return
 		}
-		if ShelfHover >= 0 || gtk.now_ms - AllDoneAt < 11000 {
+		if PopHover >= 0 || gtk.now_ms - AllDoneAt < 11000 {
 			after time.seconds(4), shelf_tidy
 			return
 		}
@@ -1013,95 +1107,133 @@ object browser : gtk.window {
 		return Out
 	}
 
-	void shelf_zone double X, double W, const str &What, long N {
+	void shelf_zone double X, double Y, double W, double H, const str &What, long N {
 		ShelfX.add X
+		ShelfY.add Y
 		ShelfW.add W
+		ShelfH.add H
 		ShelfWhat.add What.copy
 		ShelfN.add N
 	}
 
+	bool shelf_hovered const {
+		return PopHover == ShelfX.length
+	}
+
 	void draw_shelf {
 		ShelfX.clear
+		ShelfY.clear
 		ShelfW.clear
+		ShelfH.clear
 		ShelfWhat.clear
 		ShelfN.clear
 		double W = (double)Shelf.width
-		// (a card, as the bar's are, the window's own background round it)
+		double H = (double)Shelf.height
+		// (a card, as the bar's are)
 		Shelf.fill_with "transparent"
 		Shelf.set_color "@border"
-		Shelf.fill_round_rectangle 0.0, 0.0, W, SHELF_H - 4.0, gtk.look.CardRadius
+		Shelf.fill_round_rectangle 0.0, 0.0, W, H, gtk.look.CardRadius
 		Shelf.set_color "@card"
-		Shelf.fill_round_rectangle 1.0, 1.0, W - 2.0, SHELF_H - 6.0, gtk.look.CardRadius - 1.0
-		// on the right: the note, the downloads page, the folder, and away
+		Shelf.fill_round_rectangle 1.0, 1.0, W - 2.0, H - 2.0, gtk.look.CardRadius - 1.0
+		if Pop == "menu" {
+			draw_menu W
+		} else {
+			draw_downloads W
+		}
+	}
+
+	// the menu: everything, a row each
+	void draw_menu double W {
+		list str Items = menu_items
+		Shelf.set_font "Sans 13"
+		double Y = 6.0
+		for I in Items.length {
+			if shelf_hovered {
+				Shelf.set_color "@field"
+				Shelf.fill_round_rectangle 6.0, Y, W - 12.0, 38.0, gtk.look.Radius
+			}
+			Shelf.set_color "@text"
+			Shelf.write 18.0, Y + 11.0, Items[I]
+			shelf_zone 6.0, Y, W - 12.0, 40.0, "item", I
+			Y += 40.0
+		}
+	}
+
+	// the downloads: a row each, the newest first; above them, the
+	// downloads page, their folder, and away
+	void draw_downloads double W {
 		double R = W - 44.0
-		draw_shelf_button R, I_CLOSE, "shelf close", -1
-		R -= 40.0
-		draw_shelf_button R, I_FOLDER, "shelf folder", -1
+		draw_shelf_button R, 8.0, I_CLOSE, "shelf close", -1
+		R -= 38.0
+		draw_shelf_button R, 8.0, I_FOLDER, "shelf folder", -1
 		Shelf.set_font "Sans 13"
 		double AllW = Shelf.text_width("Show all") + 24.0
 		R -= AllW + 6.0
-		long Z = ShelfX.length
-		Shelf.set_color ShelfHover == Z ? "@border" : "@field"
+		Shelf.set_color shelf_hovered ? "@border" : "@field"
 		Shelf.fill_round_rectangle R, 8.0, AllW, 32.0, gtk.look.Radius
 		Shelf.set_color "@text"
 		Shelf.write R + 12.0, 15.0, "Show all"
-		shelf_zone R, AllW, "shelf all", -1
-		if ShelfNote != "" {
-			Shelf.set_font "Sans 13"
-			double Nw = Shelf.text_width ShelfNote
-			R -= Nw + 16.0
-			Shelf.set_color "@warm"
-			Shelf.write R, 15.0, ShelfNote
+		shelf_zone R, 8.0, AllW, 32.0, "shelf all", -1
+		// (its title: what's to be said for a while, "Already downloading…")
+		bool Note = ShelfNote != ""
+		Shelf.set_font Note ? "Sans 12" : "Sans Bold 13"
+		Shelf.set_color Note ? "@warm" : "@text"
+		Shelf.write 16.0, 16.0, fitted_on(Note ? ShelfNote : "Downloads", R - 24.0)
+		double Y = 48.0
+		if pop_rows == 0 {
+			Shelf.set_font "Sans 12"
+			Shelf.set_color "@subtext"
+			Shelf.write 16.0, 60.0, "Nothing downloading"
 		}
-		// the downloads, the newest first, as many as fit
-		double X = 8.0
-		double CardW = 300.0
 		long K = web.downloads - 1
-		while K >= ShelfFrom && X + CardW <= R - 8.0 {
+		long Shown = 0
+		while K >= ShelfFrom && Shown < 5 {
 			int I = (int)K
 			K--
+			Shown++
 			bool Coming = !web.download_done(I) && !web.download_failed(I)
-			bool Over = ShelfHover == ShelfX.length
-			Shelf.set_color Over ? "@border" : "@field"
-			Shelf.fill_round_rectangle X, 5.0, CardW, SHELF_H - 14.0, gtk.look.Radius
-			shelf_zone X, CardW - (Coming ? 34.0 : 0.0), "shelf open", I
+			if shelf_hovered {
+				Shelf.set_color "@field"
+				Shelf.fill_round_rectangle 6.0, Y, W - 12.0, 52.0, gtk.look.Radius
+			}
+			shelf_zone 6.0, Y, W - 12.0 - (Coming ? 40.0 : 0.0), 52.0, "shelf open", I
 			// its icon: the arrow, the danger's if it failed
 			Shelf.set_color web.download_failed(I) ? "@danger" : (Coming ? accent : "@subtext")
 			Shelf.set_line_width 2.0
-			Shelf.path X + 10.0, 12.0, 1.0, I_DOWN
+			Shelf.path 14.0, Y + 12.0, 1.0, I_DOWN
 			Shelf.set_font "Sans 13"
 			str Name = web.download_name(I) == "" ? "Download" : web.download_name(I)
 			Shelf.set_color "@text"
-			str Shown = fitted_on Name, CardW - 42.0 - (Coming ? 40.0 : 10.0)
-			Shelf.write X + 42.0, 8.0, Shown
+			Shelf.write 48.0, Y + 8.0, fitted_on(Name, W - 48.0 - (Coming ? 52.0 : 16.0))
 			Shelf.set_font "Sans 11"
 			Shelf.set_color web.download_failed(I) && !web.download_cancelled(I) ? "@danger" : "@subtext"
-			Shelf.write X + 42.0, 25.0, dl_state(I)
+			Shelf.write 48.0, Y + 26.0, dl_state(I)
 			if Coming {
-				// how far: a line along the card's foot; and a ✕ to cancel
+				// how far: a line under it; and a ✕ to cancel
 				double Done = web.download_size(I) > 0 ? (double)web.download_received(I) / (double)web.download_size(I) : web.download_progress(I)
+				double LineW = W - 48.0 - 56.0
 				Shelf.set_color "@border"
-				Shelf.fill_round_rectangle X + 42.0, SHELF_H - 14.0, CardW - 84.0, 3.0, 1.5
+				Shelf.fill_round_rectangle 48.0, Y + 44.0, LineW, 3.0, 1.5
 				Shelf.set_color accent
-				Shelf.fill_round_rectangle X + 42.0, SHELF_H - 14.0, (CardW - 84.0) * (Done > 1.0 ? 1.0 : Done), 3.0, 1.5
-				draw_shelf_button X + CardW - 38.0, I_CLOSE, "shelf cancel", I
+				Shelf.fill_round_rectangle 48.0, Y + 44.0, LineW * (Done > 1.0 ? 1.0 : Done), 3.0, 1.5
+				draw_shelf_button W - 46.0, Y + 10.0, I_CLOSE, "shelf cancel", I
 			}
-			X += CardW + 8.0
+			Y += 56.0
 		}
 	}
 
-	void draw_shelf_button double X, const str &Path, const str &What, long N {
-		if ShelfHover == ShelfX.length {
+	void draw_shelf_button double X, double Y, const str &Path, const str &What, long N {
+		if shelf_hovered {
 			Shelf.set_color "@border"
-			Shelf.fill_round_rectangle X, 8.0, 32.0, 32.0, gtk.look.Radius
+			Shelf.fill_round_rectangle X, Y, 32.0, 32.0, gtk.look.Radius
 		}
 		Shelf.set_color "@subtext"
 		Shelf.set_line_width 2.0
-		Shelf.path X + 4.0, 12.0, 1.0, Path
-		shelf_zone X, 32.0, What, N
+		Shelf.path X + 4.0, Y + 4.0, 1.0, Path
+		shelf_zone X, Y, 32.0, 32.0, What, N
 	}
 
-	// text cut to fit a width on the strip, "…" after it
+	// text cut to fit a width on the card, "…" after it
 	str fitted_on const str &Text, double Width {
 		if Shelf.text_width(Text) <= Width {
 			return Text.copy
@@ -1113,9 +1245,9 @@ object browser : gtk.window {
 		return Text[0 to N - 1] + "…"
 	}
 
-	long shelf_at double X const {
+	long shelf_at double X, double Y const {
 		for I in ShelfX.length {
-			if X >= ShelfX[I] && X < ShelfX[I] + ShelfW[I] {
+			if X >= ShelfX[I] && X < ShelfX[I] + ShelfW[I] && Y >= ShelfY[I] && Y < ShelfY[I] + ShelfH[I] {
 				return I
 			}
 		}
@@ -1123,35 +1255,51 @@ object browser : gtk.window {
 	}
 
 	void shelf_moved {
-		long Z = Shelf.mouse_y >= 0 ? shelf_at((double)Shelf.mouse_x) : -1
-		if Z != ShelfHover {
-			ShelfHover = Z
+		long Z = Shelf.mouse_y >= 0 ? shelf_at((double)Shelf.mouse_x, (double)Shelf.mouse_y) : -1
+		if Z != PopHover {
+			PopHover = Z
 			Shelf.redraw
 		}
 	}
 
 	void shelf_clicked {
-		long Z = shelf_at((double)Shelf.mouse_x)
+		long Z = shelf_at((double)Shelf.mouse_x, (double)Shelf.mouse_y)
 		if Z < 0 {
 			return
 		}
 		str What = ShelfWhat[Z].copy
-		int I = (int)ShelfN[Z]
-		if What == "shelf close" {
+		long N = ShelfN[Z]
+		int I = (int)N
+		if What == "item" {
+			hide_pop
+			menu_item N
+		} else if What == "shelf close" {
 			hide_shelf
 		} else if What == "shelf folder" {
 			open_downloads
 		} else if What == "shelf all" {
+			hide_pop
 			new_tab_own "downloads"
 		} else if What == "shelf cancel" {
 			web.download_cancel I
 		} else if What == "shelf open" && web.download_done(I) && !web.download_failed(I) {
-			// (done: opened, as the computer opens that kind)
-			process P
-			P.detach
-			P.start "exec xdg-open '" + web.download_path(I).replace("'", "'\\''") + "'"
+			// (done: opened, as the computer, or the phone, opens that kind)
+			desktop.open web.download_path(I)
 		}
 		Shelf.redraw
+		Bar.redraw
+	}
+
+	// a web address opened with Cabweb while it's open (a page on a
+	// phone's home screen, tapped): a new tab of it
+	void anything_opened {
+		str A = desktop.next_opened
+		if A.length > 0 {
+			if Switching {
+				end_switching
+			}
+			new_tab A
+		}
 	}
 
 	// ---- going places
@@ -1199,8 +1347,11 @@ object browser : gtk.window {
 		Edit.start Tabs[Current].Own != "" || A == "about:blank" ? "" : A
 		Suggested.clear
 		Picked = -1
-		if Row == "menu" || Row == "via" {
+		if Row == "via" {
 			Row = ""
+		}
+		if Pop == "menu" {
+			hide_pop
 		}
 		Bar.focus_part 0
 		Bar.redraw
@@ -1304,9 +1455,60 @@ object browser : gtk.window {
 
 	// a private window: Cabweb again, started apart
 	void private_window {
+		if gtk.one_window {
+			private_tabs
+			return
+		}
 		process P
 		P.detach
 		P.start "exec '" + Myself.replace("'", "'\\''") + "' --private"
+	}
+
+	// on a phone (one window): the private tabs, a second set in the one
+	// window, swapped for the usual ones (and back), as Chrome's are
+	void private_tabs {
+		if Switching {
+			end_switching
+		}
+		for J in Tabs.length {
+			Tabs[J].Page.set_visible false
+		}
+		if Row == "find" {
+			close_find
+		}
+		Row = ""
+		// (the tabs moved over one at a time, as they are)
+		list tab Keep
+		while Tabs.length > 0 {
+			Keep.insert 0, Tabs.take_last
+		}
+		while OtherTabs.length > 0 {
+			Tabs.insert 0, OtherTabs.take_last
+		}
+		while Keep.length > 0 {
+			OtherTabs.insert 0, Keep.take_last
+		}
+		list bool KeepSeen = Seen.copy
+		Seen = OtherSeen.copy
+		OtherSeen = KeepSeen
+		long Was = Current
+		Current = OtherCurrent
+		OtherCurrent = Was
+		long KeepSession = Session.Id
+		Session = web.session{.Id = OtherSession.Id}
+		OtherSession = web.session{.Id = KeepSession}
+		Private = !Private
+		if Private && !PrivateMade {
+			PrivateMade = true
+			Session = web.private_session
+			Session.set_proxy settings.get("cabweb", "private_proxy", "")
+			Session.allow_other_sites_cookies settings.get("cabweb", "cookies_from_other_sites", "no") == "yes"
+		}
+		if Tabs.length == 0 {
+			new_tab ""
+		} else {
+			show_tab Current
+		}
 	}
 
 	void keyed {
@@ -1414,6 +1616,10 @@ object browser : gtk.window {
 
 	void clicked {
 		long Z = zone_at((double)Bar.mouse_x, (double)Bar.mouse_y)
+		// (the menu goes when anything else is clicked)
+		if Pop == "menu" && (Z < 0 || ZoneWhat[Z] != "menu") {
+			hide_pop
+		}
 		if Z < 0 {
 			return
 		}
@@ -1451,8 +1657,8 @@ object browser : gtk.window {
 			Row = Row == "via" ? "" : "via"
 		} else if What == "downloads" {
 			// (the strip, shown or put away; nothing's been downloaded: the page)
-			if ShelfOn {
-				hide_shelf
+			if shelf_on {
+				hide_pop
 			} else if web.downloads > 0 {
 				ShelfFrom = 0
 				show_shelf
@@ -1460,7 +1666,11 @@ object browser : gtk.window {
 				new_tab_own "downloads"
 			}
 		} else if What == "menu" {
-			Row = Row == "menu" ? "" : "menu"
+			if Pop == "menu" {
+				hide_pop
+			} else {
+				show_pop "menu"
+			}
 		} else if What == "bookmark" {
 			list place B = Places.bookmarks
 			if N < B.length {
@@ -1515,33 +1725,80 @@ object browser : gtk.window {
 	// ---- the menu
 
 	list str menu_items const {
-		return {"New tab", "New private window", "History", "Bookmarks", "Passwords", "Sync", "Downloads", "Find on the page", "Zoom out", "Zoom in", "Zoom as it is"}
+		// (on a phone, one window: the private tabs are a set of them in it)
+		str Away = gtk.one_window ? (Private ? "Back to your tabs" : "Private tabs") : "New private window"
+		list str Items = {"New tab", Away, "History", "Bookmarks", "Passwords", "Sync", "Downloads", "Find on the page"}
+		str A = Tabs.length > 0 ? Tabs[Current].Page.address : ""
+		if Tabs.length > 0 && Tabs[Current].Own == "" && (A.starts_with("http://") || A.starts_with("https://")) {
+			Items.add desktop.on_a_mac ? "Add to the Dock" : "Add to home screen"
+		}
+		Items.add "Zoom out"
+		Items.add "Zoom in"
+		Items.add "Zoom as it is"
+		return Items
 	}
 
 	void menu_item long N {
 		Row = ""
-		if N == 0 {
+		list str Items = menu_items
+		if N < 0 || N >= Items.length {
+			return
+		}
+		str It = Items[N].copy
+		if It == "New tab" {
 			new_tab ""
-		} else if N == 1 {
+		} else if It == "New private window" || It == "Private tabs" || It == "Back to your tabs" {
 			private_window
-		} else if N == 2 {
+		} else if It == "History" {
 			new_tab_own "history"
-		} else if N == 3 {
+		} else if It == "Bookmarks" {
 			new_tab_own "bookmarks"
-		} else if N == 4 {
+		} else if It == "Passwords" {
 			new_tab_own "passwords"
-		} else if N == 5 {
+		} else if It == "Sync" {
 			new_tab_own "sync"
-		} else if N == 6 {
+		} else if It == "Downloads" {
 			new_tab_own "downloads"
-		} else if N == 7 {
+		} else if It == "Find on the page" {
 			find_key
-		} else if N == 8 {
+		} else if It == "Add to home screen" || It == "Add to the Dock" {
+			add_to_home
+		} else if It == "Zoom out" {
 			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom - 0.1
-		} else if N == 9 {
+		} else if It == "Zoom in" {
 			Tabs[Current].Page.set_zoom Tabs[Current].Page.zoom + 0.1
-		} else if N == 10 {
+		} else if It == "Zoom as it is" {
 			Tabs[Current].Page.set_zoom 1.0
+		}
+	}
+
+	// the page shown, on the home screen (a phone's) or in the launcher (a
+	// computer's: a .desktop file): its own icon, opening it in Cabweb
+	void add_to_home {
+		str A = Tabs[Current].Page.address
+		str Name = page_title Current
+		if Name == "" {
+			Name = shown_address A
+		}
+		// (its icon: the site's, kept as the bookmarks' are, or saved now)
+		str Icon = icon_file A
+		if Icon.length > 0 && !files.exists(Icon) {
+			directories.make icons_folder
+			if !Tabs[Current].Page.save_icon(Icon) {
+				Icon = ""
+			}
+		}
+		if Icon.length > 0 && !files.exists(Icon) {
+			Icon = ""
+		}
+		if desktop.add_to_home Name, A, Icon {
+			ShelfNote = gtk.one_window ? "" : "Added to your apps: " + Name
+		} else {
+			ShelfNote = "Couldn't add it here"
+		}
+		if ShelfNote != "" {
+			show_shelf
+			after time.seconds(4), clear_note
 		}
 	}
 
@@ -1656,6 +1913,7 @@ object browser : gtk.window {
 		Bar.set_visible false
 		Shelf.set_visible false
 		Switcher.set_visible true
+		Switcher.focus
 		Switcher.focus_part 0
 		Switcher.redraw
 	}
@@ -1667,7 +1925,7 @@ object browser : gtk.window {
 		Switching = false
 		Switcher.set_visible false
 		Bar.set_visible true
-		Shelf.set_visible ShelfOn
+		Shelf.set_visible Pop != ""
 		show_tab Current
 	}
 
@@ -1675,7 +1933,7 @@ object browser : gtk.window {
 		Switching = false
 		Switcher.set_visible false
 		Bar.set_visible true
-		Shelf.set_visible ShelfOn
+		Shelf.set_visible Pop != ""
 		show_tab N
 	}
 
@@ -2162,9 +2420,11 @@ object browser : gtk.window {
 		// on the right: how pages reach you, the downloads, the menu
 		double Right = W - 6.0 - 36.0
 		button Right, Y + 7.0, I_MENU, "menu", true
+		MenuAt = Right
 		if !Narrow || web.downloads > 0 {
 			Right -= 40.0
 			button Right, Y + 7.0, I_DOWN, "downloads", true
+			DownloadsAt = Right
 			if web.downloads > 0 && !web.download_done(web.downloads - 1) && !web.download_failed(web.downloads - 1) {
 				Bar.set_color accent
 				Bar.fill_rectangle Right + 6.0, Y + 39.0, 24.0 * web.download_progress(web.downloads - 1), 3.0
@@ -2332,13 +2592,6 @@ object browser : gtk.window {
 			button X, Y + 4.0, I_UP, "find last", Found > 0
 			button X + 40.0, Y + 4.0, I_DOWN_ONE, "find next", Found > 0
 			button (double)Bar.width - 42.0, Y + 4.0, I_CLOSE, "find close", true
-			return
-		}
-		if Row == "menu" {
-			list str Items = menu_items
-			for I in Items.length {
-				X += chip(X, ChipY, Items[I], "", "item", I, "@field", "@text") + 6.0
-			}
 			return
 		}
 		if Row == "via" {

@@ -145,6 +145,13 @@ check "downloaded" "300000" "$(stat -c %s "$HOMEDIR/Downloads/song.bin" 2>/dev/n
 check "downloaded once" "1" "$(ls "$HOMEDIR/Downloads" 2>/dev/null | wc -l | tr -d ' ')"
 check "download: nothing panics" "0" "$(grep -c -i 'panic' "$TMP/download.out")"
 
+# the menu: a card floating under its button, a row each (its ninth, on
+# a web page: "Add to home screen"), which puts the page in the
+# launcher, a .desktop file running Cabweb with its address
+run home "wait 2500; press 1 1236 25; wait 400; shot ${SHOTS:-$TMP}/menu.png; press 2 60 346; wait 800" "$SITE/demo.html"
+check "added to home" "1" "$(grep -l "Exec=.*\"$SITE/demo.html\"" "$HOMEDIR"/.local/share/applications/cabweb-*.desktop 2>/dev/null | wc -l | tr -d ' ')"
+check "home: nothing panics" "0" "$(grep -c -i 'panic' "$TMP/home.out")"
+
 # a private window keeps no history
 run private "wait 3000" --private "$SITE/two.html"
 check "private: nothing kept" "0" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/two.html'")"
@@ -234,7 +241,7 @@ if [[ $HAVE_KEYRING == 1 && -x "$SYNCER" ]] && command -v cabby > /dev/null; the
 		mkdir -p "$HOMEDIR"
 		# (pasted, as a person would: xdotool's typing drops letters)
 		XDO="printf %s '$CODE' | xclip -selection clipboard; xdotool mousemove 300 622 click 1; sleep 0.3; xdotool key ctrl+v; sleep 0.3; xdotool mousemove 116 682 click 1" XDO_WAIT=5 \
-			run sync7 "wait 2500; press 1 1236 20; wait 300; press 1 540 82; wait 9000" "about:blank"
+			run sync7 "wait 2500; press 1 1236 20; wait 300; press 2 60 226; wait 9000" "about:blank"
 		check "joined: settings" "http://localhost:$SYNC_PORT" "$(sed -n 's/^sync_server *= *//p; s/^sync_server *//p' "$HOMEDIR/.config/cabweb/settings" 2>/dev/null | head -1)"
 		check "joined: history" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/demo.html'")"
 	fi
