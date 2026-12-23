@@ -76,6 +76,7 @@ const str I_DOWN = "M12 4v11M7 10l5 5 5-5M5 20h14"
 const str I_PLUS = "M12 5v14M5 12h14"
 const str I_CLOSE = "M7 7l10 10M17 7L7 17"
 const str I_LOCK = "M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3"
+const str I_GLASSES = "M2.5 14.5a3.75 3.75 0 1 0 7.5 0a3.75 3.75 0 1 0-7.5 0M14 14.5a3.75 3.75 0 1 0 7.5 0a3.75 3.75 0 1 0-7.5 0M10 14c1.3-1.1 2.7-1.1 4 0M3 13l2.5-6h2M21 13l-2.5-6h-2"   // a private window's: its glasses
 const str I_MASK = "M3 12c3-5 15-5 18 0M6 12a3 3 0 1 0 6 0M12 12a3 3 0 1 0 6 0"
 const str I_SEARCH = "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M20 20l-4.5-4.5"
 const str I_FOLDER = "M3 7h6l2 2h10v10H3z"
@@ -179,6 +180,7 @@ object browser : gtk.window {
 	// the third card: "" (the bookmarks), "find", "menu", "via", "downloads", "ask"
 	str Row
 	long Asker         // the tab whose page is asking
+	bool Closing       // the window's closing (its last tab closed): nothing more done to its tabs
 
 	str Search
 	str HomePage
@@ -301,6 +303,9 @@ object browser : gtk.window {
 		Tabs[I].Page.on_ask asked
 		Tabs[I].Page.on_message heard
 		Tabs[I].Page.add_script sign_in_script
+		// (a click on the page: said, so the menu goes, as it does for a
+		// click anywhere else)
+		Tabs[I].Page.add_script "window.top === window && document.addEventListener('pointerdown', function(){ window.webkit.messageHandlers.cabby.postMessage('cabweb pressed'); }, true);"
 		light_page I
 		return I
 	}
@@ -360,8 +365,19 @@ object browser : gtk.window {
 				PrivateMade = false
 				return
 			}
-			close
-			return
+			// (a phone's last tab: a new one in its place, as a phone's
+			// browsers do, rather than the app gone)
+			if gtk.one_window {
+				new_tab ""
+				if Switching {
+					Editing = ""
+					Bar.set_typing false
+				}
+			} else {
+				Closing = true
+				close
+				return
+			}
 		}
 		Tabs[I].Page.close
 		forget_shot I
@@ -371,6 +387,9 @@ object browser : gtk.window {
 		}
 		if Asker == I && Row == "ask" {
 			Row = ""
+		}
+		if Asker > I {
+			Asker--
 		}
 		long Next = Current
 		if I < Current || Current >= Tabs.length {
@@ -634,6 +653,20 @@ object browser : gtk.window {
 			return
 		}
 		str M = Tabs[I].Page.message
+		if M == "cabweb pressed" {
+			// (harmless if a page says it: the menu put away)
+			if Pop == "menu" {
+				if shell.has "CABWEB_TELL" {
+					println "menu put away: the page clicked"
+				}
+				hide_pop
+			}
+			if Row == "via" {
+				Row = ""
+				Bar.redraw
+			}
+			return
+		}
 		if M.starts_with "{" {
 			page_said I, M
 			return
@@ -991,11 +1024,23 @@ object browser : gtk.window {
 		}
 	}
 
+	// how much bigger the cards' words and rows are: a phone's, to read
+	// and touch
+	double big const {
+		return gtk.one_window ? 1.3 : 1.0
+	}
+
 	// the card's size: the menu's rows, or the downloads' (the newest five)
 	double pop_w const {
 		double Room = (double)Bar.width
-		double W = Pop == "menu" ? 270.0 : 420.0
+		double W = Pop == "menu" ? 270.0 * big : 420.0
 		return W > Room ? Room : W
+	}
+
+	// on a phone, the menu's card floats over all that's under the bar,
+	// dimmed (the page is hidden while it shows): a tap away puts it away
+	bool pop_covers const {
+		return gtk.one_window && Pop == "menu"
 	}
 
 	long pop_rows const {
@@ -1008,7 +1053,7 @@ object browser : gtk.window {
 
 	double pop_h const {
 		if Pop == "menu" {
-			return 12.0 + 40.0 * (double)pop_rows
+			return 12.0 + 40.0 * big * (double)pop_rows
 		}
 		return 56.0 + 56.0 * (double)pop_rows + (pop_rows == 0 ? 36.0 : 0.0)
 	}
@@ -1025,7 +1070,13 @@ object browser : gtk.window {
 			X = 0.0
 		}
 		// (the bar's in the window's margin: 10 points in)
-		Shelf.float_at (int)(X + 10.0), (int)(nav_top + NAV_H + 14.0), (int)W, (int)pop_h
+		double Y = nav_top + NAV_H + 14.0
+		if pop_covers {
+			double Under = (double)height - Y
+			Shelf.float_at 0, (int)Y, width, (int)(Under > pop_h ? Under : pop_h)
+			return
+		}
+		Shelf.float_at (int)(X + 10.0), (int)Y, (int)W, (int)pop_h
 	}
 
 	void clear_note {
@@ -1129,33 +1180,47 @@ object browser : gtk.window {
 		ShelfN.clear
 		double W = (double)Shelf.width
 		double H = (double)Shelf.height
-		// (a card, as the bar's are)
+		// (a card, as the bar's are; on a phone, the menu's over the rest, dimmed)
 		Shelf.fill_with "transparent"
+		double Cx = 0.0
+		double Cw = W
+		double Ch = H
+		if pop_covers {
+			Shelf.set_color "#00000070"
+			Shelf.fill_rectangle 0.0, 0.0, W, H
+			shelf_zone 0.0, 0.0, W, H, "away", -1
+			Cw = pop_w
+			Cx = MenuAt + 46.0 - Cw
+			Cx = Cx < 6.0 ? 6.0 : Cx
+			Ch = pop_h
+			shelf_zone Cx, 0.0, Cw, Ch, "card", -1
+		}
 		Shelf.set_color "@border"
-		Shelf.fill_round_rectangle 0.0, 0.0, W, H, gtk.look.CardRadius
+		Shelf.fill_round_rectangle Cx, 0.0, Cw, Ch, gtk.look.CardRadius
 		Shelf.set_color "@card"
-		Shelf.fill_round_rectangle 1.0, 1.0, W - 2.0, H - 2.0, gtk.look.CardRadius - 1.0
+		Shelf.fill_round_rectangle Cx + 1.0, 1.0, Cw - 2.0, Ch - 2.0, gtk.look.CardRadius - 1.0
 		if Pop == "menu" {
-			draw_menu W
+			draw_menu Cx, Cw
 		} else {
 			draw_downloads W
 		}
 	}
 
 	// the menu: everything, a row each
-	void draw_menu double W {
+	void draw_menu double X, double W {
 		list str Items = menu_items
-		Shelf.set_font "Sans 13"
+		double Row = 40.0 * big
+		Shelf.set_font "Sans " + ((int)(13.0 * big + 0.5)).text
 		double Y = 6.0
 		for I in Items.length {
 			if shelf_hovered {
 				Shelf.set_color "@field"
-				Shelf.fill_round_rectangle 6.0, Y, W - 12.0, 38.0, gtk.look.Radius
+				Shelf.fill_round_rectangle X + 6.0, Y, W - 12.0, Row - 2.0, gtk.look.Radius
 			}
 			Shelf.set_color "@text"
-			Shelf.write 18.0, Y + 11.0, Items[I]
-			shelf_zone 6.0, Y, W - 12.0, 40.0, "item", I
-			Y += 40.0
+			Shelf.write X + 18.0, Y + (Row - 18.0 * big) / 2.0, Items[I]
+			shelf_zone X + 6.0, Y, W - 12.0, Row, "item", I
+			Y += Row
 		}
 	}
 
@@ -1246,10 +1311,13 @@ object browser : gtk.window {
 	}
 
 	long shelf_at double X, double Y const {
-		for I in ShelfX.length {
+		// (the last drawn first: on top)
+		long I = ShelfX.length - 1
+		while I >= 0 {
 			if X >= ShelfX[I] && X < ShelfX[I] + ShelfW[I] && Y >= ShelfY[I] && Y < ShelfY[I] + ShelfH[I] {
 				return I
 			}
+			I--
 		}
 		return -1
 	}
@@ -1273,6 +1341,8 @@ object browser : gtk.window {
 		if What == "item" {
 			hide_pop
 			menu_item N
+		} else if What == "away" {
+			hide_pop
 		} else if What == "shelf close" {
 			hide_shelf
 		} else if What == "shelf folder" {
@@ -2008,7 +2078,7 @@ object browser : gtk.window {
 			pick_switched N
 		} else if What == "switch close" {
 			close_tab N
-			if Tabs.length > 0 {
+			if Tabs.length > 0 && !Closing {
 				for J in Tabs.length {
 					Tabs[J].Page.set_visible false
 				}
@@ -2044,7 +2114,7 @@ object browser : gtk.window {
 		} else if K == "delete" || (gtk.ctrl_held && K == "w") {
 			if SwitchAt < SwitchShown.length {
 				close_tab SwitchShown[SwitchAt]
-				if Tabs.length > 0 {
+				if Tabs.length > 0 && !Closing {
 					for J in Tabs.length {
 						Tabs[J].Page.set_visible false
 					}
@@ -2098,6 +2168,14 @@ object browser : gtk.window {
 		if SwitchTyped != "" {
 			Switcher.set_color accent
 			Switcher.fill_rectangle BoxX + 50.0 + Switcher.text_width(SwitchTyped), 34.0, 2.0, 22.0
+		}
+		// (private tabs: their glasses, beside the box)
+		if Private {
+			Switcher.set_color MAUVE
+			Switcher.fill_circle BoxX + BoxW + 30.0, 46.0, 22.0
+			Switcher.set_color "@on_accent"
+			Switcher.set_line_width 2.0
+			Switcher.path BoxX + BoxW + 16.0, 32.0, 1.1667, I_GLASSES
 		}
 		// the cards: as many across as fit, 260 wide, each with a picture
 		// of its page (as it was last shown)
@@ -2453,6 +2531,22 @@ object browser : gtk.window {
 		str A = Tabs[Current].Page.address
 		bool Web = Tabs[Current].Own == "" && A != "about:blank" && A != ""
 		double TextX = FieldX + 14.0
+		// (a private window's: its glasses, first in the address, always;
+		// and, with room, the word)
+		if Private {
+			Bar.set_color MAUVE
+			Bar.fill_round_rectangle FieldX + 5.0, Y + 11.0, Narrow ? 34.0 : 92.0, 28.0, gtk.look.Radius - 2.0
+			Bar.set_color "@on_accent"
+			Bar.set_line_width 2.0
+			Bar.path FieldX + 10.0, Y + 13.0, 1.0, I_GLASSES
+			if !Narrow {
+				Bar.set_font "Sans Bold 12"
+				Bar.write FieldX + 38.0, Y + 17.0, "Private"
+			}
+			FieldX += Narrow ? 36.0 : 94.0
+			FieldW -= Narrow ? 36.0 : 94.0
+			TextX = FieldX + 14.0
+		}
 		if !Typing && Web {
 			Bar.set_line_width 2.0
 			Bar.set_color Secure ? "@good" : "@subtext"

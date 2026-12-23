@@ -152,8 +152,8 @@ run home "wait 2500; press 1 1236 25; wait 400; shot ${SHOTS:-$TMP}/menu.png; pr
 check "added to home" "1" "$(grep -l "Exec=.*\"$SITE/demo.html\"" "$HOMEDIR"/.local/share/applications/cabweb-*.desktop 2>/dev/null | wc -l | tr -d ' ')"
 check "home: nothing panics" "0" "$(grep -c -i 'panic' "$TMP/home.out")"
 
-# a private window keeps no history
-run private "wait 3000" --private "$SITE/two.html"
+# a private window keeps no history (and shows its glasses)
+run private "wait 3000; shot ${SHOTS:-$TMP}/private.png" --private "$SITE/two.html"
 check "private: nothing kept" "0" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/two.html'")"
 
 # a page asking where you are: Cabweb asks you; "Don't allow" (the first
@@ -191,6 +191,12 @@ if [[ $CLICKS == 1 ]]; then
 	check "pop-up's tab" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/popup.html'")"
 else
 	echo "(the pop-up skipped: no xdotool to click with, or gui windows)"
+fi
+
+# the menu put away by a click on the page (as anywhere else)
+if [[ $CLICKS == 1 ]]; then
+	XDO="xdotool mousemove 500 600 click 1" XDO_WAIT=5 CABWEB_TELL=1 run menu-away "wait 2500; press 1 1236 25; wait 4000" "$SITE/demo.html"
+	check "menu: a click on the page puts it away" "1" "$(grep -c 'menu put away: the page clicked' "$TMP/menu-away.out")"
 fi
 
 # Bookmark removed again (Ctrl+D on a bookmarked page)
