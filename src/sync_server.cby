@@ -17,7 +17,18 @@
 //	                     another computer was first, so Cabweb merges and tries again)
 //
 // NAME is bookmarks, history or passwords (or cabmail, CabMail's accounts,
-// or cablife, CabLife's calendar). Accounts are folders under
+// or cablife, CabLife's calendar).
+//
+// Households: what's shared between accounts (a family's calendar), kept
+// the same way, for each of its members, locked with a key of its own that
+// only they have (it reaches a new member inside an invitation, locked with
+// its code, which the server never sees either):
+//
+//	POST /v1/households                    a household of the token's account: {"id": "..."}
+//	PUT  /v1/households/ID/invites/LOOKUP  {"wrapped": "..."}: an invitation (a member's), for two days
+//	POST /v1/join/LOOKUP                   the token's account joins: {"id": "...", "wrapped": "..."} (once)
+//	GET  /v1/h/ID/NAME, PUT /v1/h/ID/NAME  as /v1/c/NAME, for its members (NAME: cablife)
+//	DELETE /v1/households/ID/me            the token's account leaves it Accounts are folders under
 // ~/.local/share/cabweb-sync/accounts (or --folder), each named by its
 // token's SHA-256, so the tokens themselves are kept nowhere on the server.
 //
@@ -34,12 +45,139 @@ use hashes
 use json
 use shell
 use users
+use time
 
 const long MOST = 64000000      // the largest blob kept (64 MB): history and passwords are far smaller
 
 object sync_server {
 	networks.web_server Web
 	str Folder
+
+	str household_folder const str &Id const {
+		return Folder + "/households/" + Id
+	}
+
+	// whether an account's a household's member (its folder's name: the
+	// token's SHA-256)
+	bool member const str &Id, const str &Account {
+		str F = household_folder(Id) + "/members"
+		if Id.length < 10 || Id.contains("/") || Id.contains(".") || !files.exists(F) {
+			return false
+		}
+		str Me = account_name Account
+		for Line in files.lines F {
+			if Line.trim == Me {
+				return true
+			}
+		}
+		return false
+	}
+
+	str account_name const str &Account const {
+		long Slash = Account.length - 1
+		while Slash >= 0 && Account[Slash] != '/' {
+			Slash--
+		}
+		return Account[Slash + 1 to]
+	}
+
+	// (a name, or a lookup, that can be a file's: letters, digits, - and _)
+	bool plain const str &Name const {
+		if Name.length < 10 || Name.length > 128 {
+			return false
+		}
+		for I in Name.length {
+			char Ch = Name[I]
+			bool Ok = (Ch >= 'a' && Ch <= 'z') || (Ch >= 'A' && Ch <= 'Z') || (Ch >= '0' && Ch <= '9') || Ch == '-' || Ch == '_'
+			if !Ok {
+				return false
+			}
+		}
+		return true
+	}
+
+	// ---- households
+
+	void households const str &Account, const str &P {
+		list str Parts = P.split "/"
+		// "", "v1", "households"[, ID, "invites", LOOKUP | ID, "me"]
+		if Parts.length == 3 && Web.method == "POST" {
+			str Id = secrets.random_text 24
+			directories.make household_folder(Id)
+			files.write household_folder(Id) + "/members", account_name(Account) + "\n"
+			json Answer = json.lookup
+			Answer["id"] = Id
+			Web.send_json Answer
+			return
+		}
+		if Parts.length < 5 || !member(Parts[3], Account) {
+			Web.send_not_found
+			return
+		}
+		str Id = Parts[3].copy
+		if Parts.length == 6 && Parts[4] == "invites" && Web.method == "PUT" && plain(Parts[5]) {
+			str Body = Web.body
+			if Body.length > 4096 || !json.can_read(Body) {
+				Web.send_status 400, "That isn't an invitation."
+				return
+			}
+			json Sent = json.read Body
+			json Keep = json.lookup
+			Keep["id"] = Id
+			Keep["wrapped"] = Sent["wrapped"].str_or ""
+			Keep["until"] = (long)time.now / 1000000000 + 2 * 86400
+			directories.make Folder + "/invites"
+			files.write Folder + "/invites/" + Parts[5], Keep.text
+			json Ok = json.lookup
+			Ok["ok"] = true
+			Web.send_json Ok
+			return
+		}
+		if Parts.length == 5 && Parts[4] == "me" && Web.method == "DELETE" {
+			str F = household_folder(Id) + "/members"
+			str Me = account_name Account
+			str Kept = ""
+			for Line in files.lines F {
+				if Line.trim.length > 0 && Line.trim != Me {
+					Kept += Line.trim + "\n"
+				}
+			}
+			files.write F, Kept
+			json Ok = json.lookup
+			Ok["ok"] = true
+			Web.send_json Ok
+			return
+		}
+		Web.send_not_found
+	}
+
+	// an invitation taken: the account's a member, and it's gone
+	void join const str &Account, const str &Lookup {
+		str F = Folder + "/invites/" + Lookup
+		if Web.method != "POST" || !plain(Lookup) || !files.exists(F) {
+			Web.send_not_found
+			return
+		}
+		json Invite = json.read files.read(F)
+		files.delete F
+		if Invite["until"].long_or(0) < (long)time.now / 1000000000 {
+			Web.send_status 410, "That invitation's run out: ask for another."
+			return
+		}
+		str Id = Invite["id"].str_or ""
+		str Members = household_folder(Id) + "/members"
+		if !files.exists(Members) {
+			Web.send_not_found
+			return
+		}
+		if !member(Id, Account) {
+			files.write Members, files.read(Members) + account_name(Account) + "\n"
+		}
+		json Answer = json.lookup
+		Answer["id"] = Id
+		Answer["wrapped"] = Invite["wrapped"].str_or ""
+		Web.send_json Answer
+	}
 
 	str account_folder const str &Token const {
 		return Folder + "/accounts/" + hashes.sha256(Token)
@@ -76,16 +214,35 @@ object sync_server {
 			Web.send_json Ok
 			return
 		}
-		if !P.starts_with("/v1/c/") {
+		if P.starts_with "/v1/households" {
+			households Where, P
+			return
+		}
+		if P.starts_with "/v1/join/" {
+			str Lookup = P[9 to]
+			join Where, Lookup
+			return
+		}
+		str File
+		if P.starts_with "/v1/h/" {
+			// (a household's: its member's to read and change)
+			list str Parts = P.split "/"
+			if Parts.length != 5 || !member(Parts[3], Where) || Parts[4] != "cablife" {
+				Web.send_not_found
+				return
+			}
+			File = household_folder(Parts[3]) + "/" + Parts[4] + ".json"
+		} else if P.starts_with "/v1/c/" {
+			str Name = P[6 to P.length - 1]
+			if !known_name(Name) {
+				Web.send_not_found
+				return
+			}
+			File = Where + "/" + Name + ".json"
+		} else {
 			Web.send_not_found
 			return
 		}
-		str Name = P[6 to P.length - 1]
-		if !known_name(Name) {
-			Web.send_not_found
-			return
-		}
-		str File = Where + "/" + Name + ".json"
 		if Web.method == "GET" {
 			if !files.exists(File) {
 				Web.send_not_found

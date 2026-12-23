@@ -127,6 +127,14 @@ cabweb-sync new-account      # an account, and its token: keep it for Cabweb
 cabweb-sync serve            # keeps things in ~/.local/share/cabweb-sync, on port 8471
 ```
 
+Each person has an account of their own (`new-account` for each). A
+**household** is what accounts share: CabLife's family calendar. One
+person's CabLife makes it and gives an invitation (a code, good for two
+days and used once); another's joins with it. What a household keeps is
+locked with a key only its members have: the key reaches a new member
+inside the invitation, locked with its code, which the server never sees
+either.
+
 **On a server**, run it as the system's own service: it then runs from
 when the server starts, whoever's logged in, as a user of its own
 (`cabweb-sync`, with no login, that can reach nothing but its folder),
