@@ -92,8 +92,15 @@ cabweb --private [ADDRESS]
   history. Private windows never sync. The same server keeps the rest of
   the suite in step, locked the same way: CabMail's accounts, and
   CabLife's calendar.
-- **Downloads** go to your Downloads folder. Ctrl+J shows them, and the
-  bar shows how far along each one is.
+- **Downloads** go to your Downloads folder. One starting brings up a
+  card under the downloads button, floating over the page: the newest
+  five, how far along each is, a ✕ to cancel, and the downloads page and
+  the folder. It goes a little while after the last ends. Ctrl+J shows
+  them all.
+- **The menu** (☰) is a card under its button, everything in it a row.
+  **Add to home screen** puts the page in your launcher (a `.desktop`
+  file opening it in Cabweb, with the site's icon), or on a phone's home
+  screen.
 - **Zoom**, from the menu.
 
 ## Settings
@@ -232,8 +239,14 @@ make apk
 On a phone the tab pictures, the passwords and the sync work as on a
 computer. The bar fits a narrow window: home, how pages reach you and
 (narrower still) forward give their room to the address, and the
-downloads' button shows only while there are any. A private window shares the phone's cookies with the others
-(Android keeps one store of them for an app), its proxy isn't used, and
-the VPN card has nothing to turn on (there's no NetworkManager).
+downloads' button shows only while there are any. A phone has one
+window, so the menu's **Private tabs** swaps in a second set of tabs,
+as Chrome's are (and **Back to your tabs** swaps back); closing the last
+private tab goes back too. They share the phone's cookies with the
+others (Android keeps one store of them for an app), their proxy isn't
+used, and the VPN card has nothing to turn on (there's no
+NetworkManager). A page added to the home screen opens in a new tab,
+even while Cabweb's open, and the phone's Back button leaves the tabs'
+switcher for the tab you were on, or puts the menu away.
 CI builds it and runs it in Android's emulator, with a site typed into
 the address bar.
