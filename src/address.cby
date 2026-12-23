@@ -11,7 +11,7 @@ str address_for const str &Typed, const str &Search {
 	if T.contains("://") || T.starts_with("about:") || T.starts_with("file:") || T.starts_with("data:") {
 		return T
 	}
-	if T.starts_with "localhost" {
+	if T.starts_with("localhost") || local_place(T) {
 		return "http://" + T
 	}
 	bool Spaces = T.contains " "
@@ -20,6 +20,37 @@ str address_for const str &Typed, const str &Search {
 		return "https://" + T
 	}
 	return Search + networks.url_encode(T)
+}
+
+// a place on your own network, typed without http:// (a router's
+// 192.168.1.1, a NAS's nas.local:5000): plain http, as such things have no
+// certificate, where anything else gets https
+bool local_place const str &T {
+	str Host = T.copy
+	long Cut = Host.find "/"
+	if Cut >= 0 {
+		Host = Cut > 0 ? Host[0 to Cut - 1] : ""
+	}
+	Cut = Host.find ":"
+	if Cut >= 0 {
+		Host = Cut > 0 ? Host[0 to Cut - 1] : ""
+	}
+	if Host.length == 0 || Host.contains(" ") {
+		return false
+	}
+	// (four numbers, dotted: an IP address)
+	list str Parts = Host.split "."
+	bool Numbers = Parts.length == 4
+	for P in Parts {
+		if P.length == 0 || P.length > 3 || !P.is_int {
+			Numbers = false
+		}
+	}
+	if Numbers {
+		return true
+	}
+	str H = Host.lower
+	return H.ends_with(".local") || H.ends_with(".lan") || H.ends_with(".home") || H.ends_with(".internal") || H.ends_with(".home.arpa")
 }
 
 // an address as it's shown: without https:// and a lone / at its end

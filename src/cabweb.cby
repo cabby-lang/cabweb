@@ -102,6 +102,7 @@ object tab {
 	bool Shooting      // one's being drawn
 	str Title          // its title, as it was last (a change in the background: it wants you)
 	bool Calls         // in the background, its title changed: a new message, a reply ("(2) Inbox")
+	str App            // a page added to the home screen, opened from there: its address (its Home); "" for a usual tab
 }
 
 object browser : gtk.window {
@@ -314,6 +315,11 @@ object browser : gtk.window {
 		web.session In = web.session{.Id = Session.Id}
 		web.view Page = web.add_view_in self, In
 		long I = adopt Page
+		// (a page added to the home screen, opened from there: as an app,
+		// with no address, bookmarks or menu)
+		if Address != "" && apps.contains(Address) {
+			Tabs[I].App = Address.copy
+		}
 		show_tab I
 		if Address != "" {
 			Tabs[Current].Page.go address_for(Address, Search)
@@ -330,6 +336,8 @@ object browser : gtk.window {
 			return
 		}
 		Current = I
+		// (an app's bar is one card: its own height)
+		Bar.set_size 0, (int)bar_h
 		while Seen.length < Tabs.length {
 			Seen.add false
 		}
@@ -1401,6 +1409,10 @@ object browser : gtk.window {
 	}
 
 	void go_home {
+		if app_tab {
+			go_to Tabs[Current].App.copy
+			return
+		}
 		if HomePage != "" {
 			go_to HomePage.copy
 		} else {
@@ -1411,6 +1423,9 @@ object browser : gtk.window {
 	// ---- keys
 
 	void edit_address {
+		if app_tab {
+			return
+		}
 		Editing = "address"
 		Bar.set_typing true   // (a phone's keyboard, while it's typed in)
 		str A = Tabs[Current].Page.address
@@ -1862,6 +1877,12 @@ object browser : gtk.window {
 			Icon = ""
 		}
 		if desktop.add_to_home Name, A, Icon {
+			// (kept: opened from there, it's an app)
+			list str Apps = apps
+			if !Apps.contains(A) {
+				Apps.add A.copy
+				settings.set "cabweb", "apps", Apps.join(" ")
+			}
 			ShelfNote = gtk.one_window ? "" : "Added to your apps: " + Name
 		} else {
 			ShelfNote = "Couldn't add it here"
@@ -1930,7 +1951,52 @@ object browser : gtk.window {
 	// how high the bar is: the strip's card (if it's shown), the address's
 	// and the third
 	double bar_h const {
+		if app_tab {
+			return NAV_H + 2.0
+		}
 		return (Strip ? TABS_H + GAP : 0.0) + NAV_H + GAP + ROW_H + 2.0
+	}
+
+	// ---- pages added to the home screen, opened from there: apps
+
+	// their addresses (kept as they're added)
+	list str apps const {
+		list str Out
+		for A in settings.get("cabweb", "apps", "").split " " {
+			if A.length > 0 {
+				Out.add A.copy
+			}
+		}
+		return Out
+	}
+
+	bool app_tab const {
+		return Current >= 0 && Current < Tabs.length && Tabs[Current].App != ""
+	}
+
+	// an app's bar: back, forward, reload, its Home (its own address), and
+	// its title; no address, bookmarks or menu
+	void draw_app_nav {
+		double W = (double)Bar.width
+		card 0.0, NAV_H
+		double X = 6.0
+		button X, 7.0, I_BACK, "back", Tabs[Current].Page.can_go_back
+		X += 40.0
+		button X, 7.0, I_FORWARD, "forward", Tabs[Current].Page.can_go_forward
+		X += 40.0
+		if Tabs[Current].Page.loading {
+			button X, 7.0, I_STOP, "stop", true
+		} else {
+			button X, 7.0, I_RELOAD, "reload", true
+		}
+		X += 40.0
+		button X, 7.0, I_HOME, "home", true
+		X += 48.0
+		Bar.set_font "Sans Bold 14"
+		Bar.set_color "@text"
+		Bar.clip X, 0.0, W - X - 12.0, NAV_H
+		Bar.write X, 17.0, page_title(Current)
+		Bar.unclip
 	}
 
 	double nav_top const {
@@ -2381,6 +2447,10 @@ object browser : gtk.window {
 		ZoneWhat.clear
 		ZoneIndex.clear
 		Bar.fill_with "transparent"
+		if app_tab {
+			draw_app_nav
+			return
+		}
 		if Strip {
 			draw_tabs
 		}
