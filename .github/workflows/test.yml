@@ -70,6 +70,15 @@ jobs:
         run: make
       - name: Open a page
         run: tests/mac_smoke.sh ./cabweb
+      - name: The Mac app
+        run: |
+          make Cabweb.app
+          plutil -lint Cabweb.app/Contents/Info.plist
+          test -x Cabweb.app/Contents/MacOS/cabweb
+          test -s Cabweb.app/Contents/Resources/cabweb.icns
+          codesign --verify Cabweb.app
+          make install PREFIX=$HOME/inst APPLICATIONS=$HOME/Applications
+          test -d $HOME/Applications/Cabweb.app
 
   android:
     # Cabweb as an Android app (make apk: gui's windows, its pages the
