@@ -1,0 +1,53 @@
+// bookmark_order.cby FOLDER -- bookmarks put in the order you want: moved
+// by dragging (before another, or to the end), and up and down; the order
+// kept, and synced (another computer's moved one put where it was put)
+use local ../src/places
+use time
+
+str order const list place &All {
+	str Out
+	for P in All {
+		Out = Out + P.Title
+	}
+	return Out
+}
+
+int main int Argc, str Argv[] {
+	list str Four = {"A", "B", "C", "D"}
+	places Mine
+	Mine.open Argv[1] + "/mine"
+	for T in Four {
+		Mine.add_bookmark T, "https://" + T + ".example/"
+	}
+	println "added", order(Mine.bookmarks)
+	// (another computer with the same four, in that order, before they're moved)
+	places Theirs
+	Theirs.open Argv[1] + "/theirs"
+	for T in Four {
+		Theirs.add_bookmark T, "https://" + T + ".example/"
+	}
+	time.sleep time.milliseconds(5)
+	Mine.move_bookmark "https://D.example/", "https://A.example/"
+	println "D before A", order(Mine.bookmarks)
+	Mine.move_bookmark "https://D.example/", ""
+	println "D to the end", order(Mine.bookmarks)
+	Mine.move_bookmark "https://A.example/", "https://C.example/"
+	println "A before C", order(Mine.bookmarks)
+	Mine.nudge_bookmark "https://A.example/", -1
+	println "A up", order(Mine.bookmarks)
+	Mine.nudge_bookmark "https://A.example/", 1
+	println "A down", order(Mine.bookmarks)
+	Mine.nudge_bookmark "https://D.example/", 1
+	println "D down at the end", order(Mine.bookmarks)
+	Theirs.merge_bookmarks Mine.bookmarks_json
+	println "synced", order(Theirs.bookmarks)
+	return 0
+}
+//> added ABCD
+//> D before A DABC
+//> D to the end ABCD
+//> A before C BACD
+//> A up ABCD
+//> A down BACD
+//> D down at the end BACD
+//> synced BACD

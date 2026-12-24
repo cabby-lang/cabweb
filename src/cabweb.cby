@@ -843,6 +843,25 @@ object browser : gtk.window {
 				sync_soon
 				Bar.redraw
 			}
+		} else if M.starts_with("move up ") || M.starts_with("move down ") {
+			bool Up = M.starts_with "move up "
+			str Text = Up ? M[8 to M.length - 1] : M[10 to M.length - 1]
+			if json.can_read Text {
+				json J = json.read Text
+				Places.nudge_bookmark J.str_or(""), Up ? -1 : 1
+				sync_soon
+				Bar.redraw
+				show_own "bookmarks"
+			}
+		} else if M.starts_with "move " {
+			str Text = M[5 to M.length - 1]
+			if json.can_read Text {
+				json J = json.read Text
+				Places.move_bookmark J["a"].str_or(""), J["before"].str_or("")
+				sync_soon
+				Bar.redraw
+				show_own "bookmarks"
+			}
 		} else if M.starts_with "remove " {
 			str Address = M[7 to M.length - 1]
 			Places.remove_bookmark Address
@@ -3060,7 +3079,7 @@ object browser : gtk.window {
 			}
 			Body += "</div>"
 		} else if Own == "bookmarks" {
-			Body = "<h1>Bookmarks</h1><p class=sub style='white-space:normal'>Click a name to change it; Enter keeps it.</p>" +
+			Body = "<h1>Bookmarks</h1><p class=sub style='white-space:normal'>Click a name to change it; Enter keeps it. Drag one by its handle to put it elsewhere, or move it with its arrows.</p>" +
 				"<p><button id=importbm onclick=\"post('import bookmarks')\">Import from another browser</button></p>"
 			if BookmarksSaid != "" {
 				Body += "<p class=sub style='white-space:normal'>" + html(BookmarksSaid) + "</p>"
@@ -3069,15 +3088,30 @@ object browser : gtk.window {
 				Body += "<p class=sub style='white-space:normal;max-width:640px'>From Firefox: Bookmarks, Manage bookmarks, Import and Backup, Export Bookmarks to HTML. From Chrome: Bookmarks, Bookmark manager, the ⋮ menu, Export bookmarks. Then import that file here. Chrome's own <code>Bookmarks</code> file (in <code>~/.config/google-chrome/Default</code>) works too.</p>"
 			}
 			str Field = "style='background:transparent;color:" + L.Text + ";border:1px solid transparent;border-radius:" + L.Radius.text + "px;padding:4px 6px;font:inherit;font-weight:600;width:min(520px,60vw)' onfocus=\"this.style.borderColor='" + L.Border + "'\" onblur=\"this.style.borderColor='transparent'\""
-			for P in Places.bookmarks {
+			// (each row dragged by its handle, and dropped on another to go
+			// before it, or under the last to go at the end: the order the
+			// bar and the suggestions keep, synced)
+			Body += "<script>let dragged = null; function dropped(e, before) { e.preventDefault(); if (dragged !== null && dragged !== before) post('move ' + JSON.stringify({a: dragged, before: before})); dragged = null; }</script>"
+			list place All = Places.bookmarks
+			for N in All.length {
+				place P = All[N].copy
 				str T = P.Title == "" ? shown_address(P.Address) : P.Title
 				str Icon = icon_data P.Address
 				str Pic = Icon != "" ? "<img src='" + Icon + "' width=18 height=18 style='vertical-align:middle;margin-right:8px'>" : ""
 				// (the name, a box: changed and kept as Enter's pressed, or the box is left)
 				str Send = "post('rename ' + JSON.stringify({a: " + html(json_string(P.Address)) + ", t: this.value}))"
-				Body += "<div class=row><div class=card>" + Pic + "<input value=\"" + html(T) + "\" " + Field + " onkeydown=\"if (event.key == 'Enter') this.blur()\" onchange=\"" + Send + "\">" +
+				str A = html json_string(P.Address)
+				str Arrow = "style='min-width:44px;padding:8px 10px'"
+				str Up = N > 0 ? "<button " + Arrow + " title='Up' onclick=\"post('move up ' + " + A + ")\">↑</button>" : "<button style='min-width:44px;padding:8px 10px;opacity:0.3' disabled>↑</button>"
+				str Down = N + 1 < All.length ? "<button " + Arrow + " title='Down' onclick=\"post('move down ' + " + A + ")\">↓</button>" : "<button style='min-width:44px;padding:8px 10px;opacity:0.3' disabled>↓</button>"
+				Body += "<div class=row ondragover='event.preventDefault()' ondrop=\"dropped(event, " + A + ")\">" +
+					"<span draggable=true title='Drag to move it' style='cursor:grab;padding:0 10px;font-size:20px;user-select:none' ondragstart=\"dragged = " + A + "; event.dataTransfer.setData('text/plain', '')\">⠿</span>" +
+					"<div class=card>" + Pic + "<input value=\"" + html(T) + "\" " + Field + " onkeydown=\"if (event.key == 'Enter') this.blur()\" onchange=\"" + Send + "\">" +
 					"<div class=sub><a href=\"" + html(P.Address) + "\">" + html(shown_address(P.Address)) + "</a></div></div>" +
-					"<button onclick=\"post('remove " + html(P.Address) + "')\">Remove</button></div>"
+					Up + " " + Down + " <button onclick=\"post('remove " + html(P.Address) + "')\">Remove</button></div>"
+			}
+			if All.length > 1 {
+				Body += "<div ondragover='event.preventDefault()' ondrop=\"dropped(event, '')\" style='height:48px'></div>"
 			}
 		} else if Own == "history" {
 			Body = "<h1>History</h1><p><button onclick=\"post('forget history')\">Forget the history</button></p><div class=cards>"

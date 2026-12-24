@@ -34,11 +34,14 @@ object places {
 		// places.db from before)
 		bool Modified
 		bool Deleted
+		bool Placed
 		for Row in Db.rows "PRAGMA table_info(bookmarks)" {
 			if Row["name"] == "modified" {
 				Modified = true
 			} else if Row["name"] == "deleted" {
 				Deleted = true
+			} else if Row["name"] == "position" {
+				Placed = true
 			}
 		}
 		if !Modified {
@@ -47,6 +50,13 @@ object places {
 		if !Deleted {
 			Db.run "ALTER TABLE bookmarks ADD COLUMN deleted INTEGER DEFAULT 0"
 		}
+		// (where each is in the order you put them: a number between its
+		// neighbours', so a bookmark moved changes only its own, and syncs
+		// alone; those from before in the order they were added)
+		if !Placed {
+			Db.run "ALTER TABLE bookmarks ADD COLUMN position REAL"
+			Db.run "UPDATE bookmarks SET position = id"
+		}
 		Open = true
 	}
 
@@ -54,10 +64,63 @@ object places {
 
 	list place bookmarks {
 		list place Out
-		for Row in Db.rows "SELECT title, address FROM bookmarks WHERE deleted = 0 ORDER BY id" {
+		for Row in Db.rows "SELECT title, address FROM bookmarks WHERE deleted = 0 ORDER BY position, id" {
 			Out.add place{.Title = Row["title"].copy, .Address = Row["address"].copy}
 		}
 		return Out
+	}
+
+	// a bookmark put before another (Before ""; at the end): its place a
+	// number between the two it's put between
+	void move_bookmark const str &Address, const str &Before {
+		if Address == Before {
+			return
+		}
+		list place All = bookmarks
+		long At = -1
+		for I in All.length {
+			if All[I].Address == Before {
+				At = (long)I
+			}
+		}
+		double Where
+		if At < 0 {
+			Where = Db.value("SELECT coalesce(max(position), 0) FROM bookmarks WHERE deleted = 0").to_double + 1.0
+		} else {
+			list str Next = {Before.copy}
+			double After = Db.value_with("SELECT position FROM bookmarks WHERE address = ?", Next).to_double
+			// (the one before it, leaving out the one being moved)
+			double Prior = After - 1.0
+			for I in At {
+				long J = At - 1 - (long)I
+				if All[J].Address != Address {
+					list str One = {All[J].Address.copy}
+					Prior = Db.value_with("SELECT position FROM bookmarks WHERE address = ?", One).to_double
+					break
+				}
+			}
+			Where = (Prior + After) / 2.0
+		}
+		Db.run_with "UPDATE bookmarks SET position = ?, modified = ? WHERE address = ?", {Where.text, now_ms.text, Address.copy}
+	}
+
+	// a bookmark one place up (-1) or down (1)
+	void nudge_bookmark const str &Address, int By {
+		list place All = bookmarks
+		long At = -1
+		for I in All.length {
+			if All[I].Address == Address {
+				At = (long)I
+			}
+		}
+		if At < 0 {
+			return
+		}
+		if By < 0 && At > 0 {
+			move_bookmark Address, All[At - 1].Address
+		} else if By > 0 && At + 1 < All.length {
+			move_bookmark Address, At + 2 < All.length ? All[At + 2].Address : ""
+		}
 	}
 
 	bool is_bookmarked const str &Address {
@@ -65,7 +128,8 @@ object places {
 	}
 
 	void add_bookmark const str &Title, const str &Address {
-		Db.run_with "INSERT INTO bookmarks (title, address, modified, deleted) VALUES (?, ?, ?, 0) ON CONFLICT(address) DO UPDATE SET title = excluded.title, modified = excluded.modified, deleted = 0", {Title.copy, Address.copy, now_ms.text}
+		str End = (Db.value("SELECT coalesce(max(position), 0) FROM bookmarks").to_double + 1.0).text
+		Db.run_with "INSERT INTO bookmarks (title, address, modified, deleted, position) VALUES (?, ?, ?, 0, ?) ON CONFLICT(address) DO UPDATE SET title = excluded.title, modified = excluded.modified, deleted = 0", {Title.copy, Address.copy, now_ms.text, End}
 	}
 
 	// a bookmark's name, as you'd have it ("" again: the page's own title
@@ -111,15 +175,16 @@ object places {
 
 	// ---- syncing: what's kept, as JSON, and another computer's merged in
 
-	// every bookmark, the removed ones too: [{"a": address, "t": title, "m": changed, "d": removed}]
+	// every bookmark, the removed ones too: [{"a": address, "t": title, "m": changed, "d": removed, "p": its place}]
 	json bookmarks_json {
 		json All = json.list
-		for Row in Db.rows "SELECT title, address, modified, deleted FROM bookmarks ORDER BY id" {
+		for Row in Db.rows "SELECT title, address, modified, deleted, coalesce(position, id) AS position FROM bookmarks ORDER BY position, id" {
 			json B = json.lookup
 			B["a"] = Row["address"].copy
 			B["t"] = Row["title"].copy
 			B["m"] = Row["modified"].to_long
 			B["d"] = Row["deleted"] == "1"
+			B["p"] = Row["position"].to_double
 			All.add B
 		}
 		return All
@@ -136,7 +201,10 @@ object places {
 			list str Values = {A.copy}
 			str Mine = Db.value_with "SELECT coalesce(max(modified), -1) FROM bookmarks WHERE address = ?", Values
 			if M > Mine.to_long {
-				Db.run_with "INSERT INTO bookmarks (title, address, modified, deleted) VALUES (?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET title = excluded.title, modified = excluded.modified, deleted = excluded.deleted", {B["t"].str_or(""), A.copy, M.text, B["d"].bool_or(false) ? "1" : "0"}
+				// (its place too, where it has one: a Cabweb from before sends none)
+				str End = (Db.value("SELECT coalesce(max(position), 0) FROM bookmarks").to_double + 1.0).text
+				str Where = B["p"].is_number ? B["p"].double_or(0.0).text : End
+				Db.run_with "INSERT INTO bookmarks (title, address, modified, deleted, position) VALUES (?, ?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET title = excluded.title, modified = excluded.modified, deleted = excluded.deleted, position = coalesce(nullif(?, ''), position)", {B["t"].str_or(""), A.copy, M.text, B["d"].bool_or(false) ? "1" : "0", Where.copy, B["p"].is_number ? Where.copy : ""}
 			}
 		}
 	}
