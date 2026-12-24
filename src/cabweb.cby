@@ -118,6 +118,7 @@ object browser : gtk.window {
 	syncer Sync
 	bool ShowCode      // the Sync page showing the sync code
 	str CodeCopied     // (said under its Copy, once it is)
+	list str GoodIcons // (icons looked at, and pictures)
 	str BookmarksSaid  // how the last bookmarks import went, for the Bookmarks page
 	scanner Scan       // the camera held up to a sync code's QR code
 	bool Scanning      // (its window's out: looked at for what it reads)
@@ -601,10 +602,23 @@ object browser : gtk.window {
 		return Host.length > 0 ? icons_folder + "/" + Host + ".png" : ""
 	}
 
-	// the icon kept for an address, if there is one ("" if not)
-	str icon_for const str &Address const {
+	// the icon kept for an address, if there is one ("" if not); one that
+	// isn't a picture (a site's icon WebKit didn't save whole) is let go
+	// of, and kept again later, not drawn: drawing it stopped Cabweb, as
+	// the tabs opened and showed each tab's
+	str icon_for const str &Address {
 		str F = icon_file Address
-		return F.length > 0 && files.exists(F) ? F : ""
+		if F.length == 0 || !files.exists(F) {
+			return ""
+		}
+		if !GoodIcons.contains(F) {
+			if images.file_width(F) <= 0 || images.file_height(F) <= 0 {
+				files.delete F
+				return ""
+			}
+			GoodIcons.add F.copy
+		}
+		return F
 	}
 
 	// each tab's site's icon kept, if it has one and it isn't kept yet
@@ -634,7 +648,7 @@ object browser : gtk.window {
 	}
 
 	// an icon as a page can show it: a data address ("" if there's none)
-	str icon_data const str &Address const {
+	str icon_data const str &Address {
 		str F = icon_for Address
 		if F.length == 0 {
 			return ""

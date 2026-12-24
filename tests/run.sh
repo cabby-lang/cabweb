@@ -140,6 +140,13 @@ check "switcher" "0" "$(grep -c -i 'panic' "$TMP/switcher.out")"
 # shown): the card shows it, as a new one's drawn (it stopped Cabweb)
 run switcher-later "wait 7000; shortcut ctrl+shift+a; wait 1500; key escape; wait 200" "$SITE/demo.html"
 check "switcher later" "0" "$(grep -c -i 'panic' "$TMP/switcher-later.out")"
+# a site's icon kept that isn't a picture (WebKit's save of it cut
+# short): not drawn as the tabs open (it stopped Cabweb), and let go of
+ICONS="$HOMEDIR/.local/share/cabweb/icons"
+mkdir -p "$ICONS"
+printf 'not a picture' > "$ICONS/localhost_$PORT.png"
+run bad-icon "wait 2500; shortcut ctrl+shift+a; wait 1500; key escape; wait 200" "$SITE/demo.html"
+check "a broken icon: nothing panics" "0" "$(grep -c -i 'panic' "$TMP/bad-icon.out")"
 
 # a download: saved once in Downloads, the strip under the bar shows it
 # (and the same address again while it's coming isn't fetched twice)
