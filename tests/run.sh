@@ -141,6 +141,12 @@ check "switcher" "0" "$(grep -c -i 'panic' "$TMP/switcher.out")"
 run switcher-later "wait 7000; shortcut ctrl+shift+a; wait 1500; key escape; wait 200" "$SITE/demo.html"
 check "switcher later" "0" "$(grep -c -i 'panic' "$TMP/switcher-later.out")"
 
+# bookmarks in the order you put them: dragged before another, to the end,
+# up and down; and synced so
+BO=$(mktemp -d)
+check "bookmarks moved" "$(sed -n 's|^//> ||p' "$HERE/bookmark_order.cby" | tr '\n' '|')" "$(cabby "$HERE/bookmark_order.cby" "$BO" 2>&1 | tr '\n' '|')"
+rm -rf "$BO"
+
 # a download: saved once in Downloads, the strip under the bar shows it
 # (and the same address again while it's coming isn't fetched twice)
 rm -rf "$HOMEDIR/Downloads"

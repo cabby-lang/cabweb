@@ -38,7 +38,11 @@ cabweb --private [ADDRESS]
   Bookmarks show in the bar's third card and on the start page.
   The Bookmarks page (from the menu) imports another browser's: the HTML
   file Firefox, Chrome, Safari and Edge export, or Chrome's own
-  `Bookmarks` file. Bookmarks already here are left as they are.
+  `Bookmarks` file. Bookmarks already here are left as they are. Put
+  them in the order you want there: drag one by its handle (⠿) onto
+  another to put it before it, or below the last, or move it with its ↑
+  and ↓ (on a phone). The bar and the start page keep that order, and so
+  do your other computers.
 - **History**, kept in `~/.local/share/cabweb/places.db` (SQLite). Ctrl+H
   shows it, and you can forget it from there.
 - **Finding on the page.** Ctrl+F opens a find box; Enter goes to the
