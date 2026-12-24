@@ -57,14 +57,39 @@ check: $(SOURCES)
 test: cabweb cabweb-sync
 	CABWEB_WINDOWS=$(WINDOWS) tests/run.sh ./cabweb ./cabweb-sync
 
+# Cabweb as a Mac app (Cabweb.app: its icon in Launchpad, the Dock and
+# Spotlight), made from the program, data/Info.plist and data/cabweb.png
+# (made into the Mac's .icns with sips and iconutil, which every Mac has).
+# make install puts it in /Applications (APPLICATIONS=~/Applications for
+# your own alone)
+APPLICATIONS ?= /Applications
+Cabweb.app: cabweb data/Info.plist data/cabweb.png
+	rm -rf Cabweb.app build/cabweb.iconset
+	mkdir -p Cabweb.app/Contents/MacOS Cabweb.app/Contents/Resources build/cabweb.iconset
+	cp cabweb Cabweb.app/Contents/MacOS/cabweb
+	cp data/Info.plist Cabweb.app/Contents/Info.plist
+	for n in 16 32 128 256 512; do \
+		sips -z $$n $$n data/cabweb.png --out build/cabweb.iconset/icon_$${n}x$${n}.png > /dev/null; \
+		sips -z $$((n * 2)) $$((n * 2)) data/cabweb.png --out build/cabweb.iconset/icon_$${n}x$${n}@2x.png > /dev/null; \
+	done
+	iconutil -c icns build/cabweb.iconset -o Cabweb.app/Contents/Resources/cabweb.icns
+	printf 'APPL????' > Cabweb.app/Contents/PkgInfo
+	codesign --force --sign - Cabweb.app 2> /dev/null || true
+
 # (a Mac's install has no -D: the folders made first; and no menu entry or
-# systemd there)
+# systemd there, but the app)
 install: cabweb cabweb-sync
 	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/cabby/settings
 	install -m755 cabweb $(DESTDIR)$(PREFIX)/bin/cabweb
 	install -m755 cabweb-sync $(DESTDIR)$(PREFIX)/bin/cabweb-sync
 	install -m644 data/cabweb.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabweb.settings
-ifneq ($(shell uname -s),Darwin)
+ifeq ($(shell uname -s),Darwin)
+	$(MAKE) Cabweb.app
+	mkdir -p $(DESTDIR)$(APPLICATIONS)
+	rm -rf $(DESTDIR)$(APPLICATIONS)/Cabweb.app
+	cp -R Cabweb.app $(DESTDIR)$(APPLICATIONS)/Cabweb.app
+	@echo "Cabweb is in $(APPLICATIONS): open it from Launchpad or Spotlight (and keep it in the Dock)"
+else
 	install -Dm644 data/cabweb.desktop $(DESTDIR)$(PREFIX)/share/applications/cabweb.desktop
 	sed 's|/usr/local/bin|$(PREFIX)/bin|' data/cabweb-sync.service > cabweb-sync.service.made
 	install -Dm644 cabweb-sync.service.made $(DESTDIR)$(PREFIX)/lib/systemd/user/cabweb-sync.service
@@ -84,11 +109,12 @@ install-server: cabweb-sync
 		echo "and: sudo -u cabweb-sync $(PREFIX)/bin/cabweb-sync new-account --folder /var/lib/cabweb-sync"; fi
 
 uninstall:
+	rm -rf $(DESTDIR)$(APPLICATIONS)/Cabweb.app
 	rm -f $(DESTDIR)$(PREFIX)/bin/cabweb $(DESTDIR)$(PREFIX)/bin/cabweb-sync $(DESTDIR)$(PREFIX)/share/applications/cabweb.desktop \
 		$(DESTDIR)$(PREFIX)/share/cabby/settings/cabweb.settings $(DESTDIR)$(PREFIX)/lib/systemd/user/cabweb-sync.service \
 		$(DESTDIR)$(PREFIX)/lib/systemd/system/cabweb-sync.service $(DESTDIR)$(PREFIX)/lib/sysusers.d/cabweb-sync.conf
 
 clean:
-	rm -rf cabweb cabweb-sync build
+	rm -rf cabweb cabweb-sync build Cabweb.app
 
 .PHONY: all apk check test install install-server uninstall clean

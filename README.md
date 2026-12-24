@@ -251,8 +251,7 @@ The address goes in the website's `sync.json`.
 ## Coming next
 
 - **Syncing settings** as well (the search, the home page).
-- **The `use gui` version** used day to day (it's new: see Building),
-  and later on a Mac, with the Mac's own WebKit.
+- **The `use gui` version** used day to day (it's new: see Building).
 
 ## Building
 
@@ -285,6 +284,24 @@ sudo make install
 
 The program is the same; only `use gtk` becomes `use gui` (the Makefile
 makes those copies of the sources in `build/gui`).
+
+### On a Mac
+
+On a Mac, Cabweb is built on gui's windows, with its pages shown by the
+Mac's own WebKit (Safari's engine), which Cabby lays over the window. It
+needs Cabby 1.114.0 or newer, built and installed on the Mac (`brew
+install libffi pkgconf sdl3 sdl3_ttf openssl jpeg-turbo`, then `make` and
+`sudo make install` in Cabby's folder). Then, here:
+
+```
+make
+sudo make install
+```
+
+That puts `Cabweb.app` in Applications, with its icon: open it from
+Launchpad or Spotlight, and keep it in the Dock (`make install
+APPLICATIONS=~/Applications` puts it in your own instead, with no sudo).
+`make Cabweb.app` makes the app here alone.
 
 ### On Android
 
