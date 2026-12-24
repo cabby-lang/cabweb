@@ -201,3 +201,104 @@ object places {
 		return Out
 	}
 }
+
+// ---- bookmarks from another browser
+
+// the bookmarks in another browser's file: the HTML file Firefox, Chrome,
+// Safari and Edge export ("Netscape bookmarks": each an <A HREF="...">
+// with its name), or Chrome's own Bookmarks file (JSON: "roots", each
+// folder's "children", a bookmark's "type": "url"). Only web pages' (and
+// files') addresses: a Firefox smart folder's place: or a bookmarklet's
+// javascript: isn't one.
+list place bookmarks_in const str &Text {
+	list place Out
+	if Text.trim.starts_with("{") && json.can_read(Text) {
+		json J = json.read Text
+		json Roots = J["roots"].copy
+		for Key in Roots.keys {
+			bookmarks_in_folder Roots[Key], Out
+		}
+		return Out
+	}
+	// (each <A ...>name</A>: the tags' letters as either case)
+	str Tags = Text.replace("<A ", "<a ").replace "</A>", "</a>"
+	list str Pieces = Tags.split "<a "
+	for I in Pieces.length {
+		if I == 0 {
+			continue
+		}
+		str Piece = Pieces[I].copy
+		long Close = Piece.find ">"
+		long End = Piece.find "</a>"
+		if Close < 0 || End < Close {
+			continue
+		}
+		str Tag = "<a " + Piece[0 to Close]
+		str Name = Piece[Close + 1 to End - 1]
+		str Address = attribute_of Tag, "href"
+		if worth_a_bookmark Address {
+			Out.add place{.Title = unescaped(Name).trim, .Address = Address}
+		}
+	}
+	return Out
+}
+
+void bookmarks_in_folder const json &Folder, list place &Out {
+	if Folder["type"].str_or("") == "url" {
+		str Address = Folder["url"].str_or ""
+		if worth_a_bookmark Address {
+			Out.add place{.Title = Folder["name"].str_or(""), .Address = Address}
+		}
+		return
+	}
+	json Children = Folder["children"].copy
+	for I in Children.length {
+		bookmarks_in_folder Children[I], Out
+	}
+}
+
+bool worth_a_bookmark const str &Address {
+	str L = Address.lower
+	return L.starts_with("http://") || L.starts_with("https://") || L.starts_with("file://") || L.starts_with("ftp://")
+}
+
+// an attribute's value in a tag (<A HREF="..." ADD_DATE="...">), its
+// &amp;s and the rest as they were meant
+str attribute_of const str &Tag, const str &Name {
+	str Lower = Tag.lower
+	long At = Lower.find " " + Name + "="
+	if At < 0 {
+		return ""
+	}
+	long From = At + Name.length + 2
+	if From >= Tag.length {
+		return ""
+	}
+	str Quote = Tag[From to From]
+	if Quote == "\"" || Quote == "'" {
+		str Rest = Tag[From + 1 to Tag.length - 1]
+		long End = Rest.find Quote
+		if End <= 0 {
+			return ""
+		}
+		str Value = Rest[0 to End - 1]
+		return unescaped Value
+	}
+	// (unquoted: to the next space or the tag's end)
+	long End = From
+	while End < Tag.length && Tag[End to End] != " " && Tag[End to End] != ">" {
+		End += 1
+	}
+	if End <= From {
+		return ""
+	}
+	str Value = Tag[From to End - 1]
+	return unescaped Value
+}
+
+// HTML's &amp; &lt; &gt; &quot; &apos; &#39; as the letters (what a
+// browser's export writes; any other's left as it is)
+str unescaped const str &Text {
+	// (&amp; last, so "&amp;lt;" stays "&lt;" as it was meant)
+	return Text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'").replace("&#x27;", "'").replace("&#34;", "\"").replace "&amp;", "&"
+}

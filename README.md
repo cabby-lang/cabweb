@@ -36,6 +36,9 @@ cabweb --private [ADDRESS]
   bookmarks first, then the pages you visit most.
 - **Bookmarks.** The star in the address bar, or Ctrl+D, bookmarks a page.
   Bookmarks show in the bar's third card and on the start page.
+  The Bookmarks page (from the menu) imports another browser's: the HTML
+  file Firefox, Chrome, Safari and Edge export, or Chrome's own
+  `Bookmarks` file. Bookmarks already here are left as they are.
 - **History**, kept in `~/.local/share/cabweb/places.db` (SQLite). Ctrl+H
   shows it, and you can forget it from there.
 - **Finding on the page.** Ctrl+F opens a find box; Enter goes to the

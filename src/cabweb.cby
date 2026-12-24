@@ -114,6 +114,7 @@ object browser : gtk.window {
 	vault Vault
 	syncer Sync
 	bool ShowCode      // the Sync page showing the sync code
+	str BookmarksSaid  // how the last bookmarks import went, for the Bookmarks page
 	moment PwShown     // the computer's password typed for the Passwords page then (shown for five minutes after)
 	bool PwChecking    // that password being checked (PAM's, as logging in checks it)
 	str PwSaid         // what the check said, if it was wrong
@@ -713,6 +714,8 @@ object browser : gtk.window {
 			Vault.forget M[7 to M.length - 1].to_long
 			sync_soon
 			show_own "passwords"
+		} else if M == "import bookmarks" {
+			ask_open_file bookmarks_chosen
 		} else if M == "import" {
 			ask_open_file import_chosen
 		} else if M.starts_with "sync begin " {
@@ -871,6 +874,37 @@ object browser : gtk.window {
 		SavePassword = ""
 		Row = ""
 		Bar.redraw
+	}
+
+	// bookmarks from another browser: the HTML file Firefox, Chrome, Safari
+	// and Edge export ("Netscape bookmarks"), or Chrome's own Bookmarks file
+	// (JSON); one already here is left as it is, folders aren't kept
+	void bookmarks_chosen {
+		str Path = chosen_file
+		if Path == "" || !files.exists(Path) {
+			return
+		}
+		str Text = files.read Path else {
+			BookmarksSaid = "That file couldn't be read"
+			show_own "bookmarks"
+			return
+		}
+		list place Found = bookmarks_in Text
+		int Added = 0
+		for P in Found {
+			if !Places.is_bookmarked(P.Address) {
+				Places.add_bookmark P.Title, P.Address
+				Added += 1
+			}
+		}
+		if Found.length == 0 {
+			BookmarksSaid = "No bookmarks were found in that file: it should be a browser's exported bookmarks (an .html file)"
+		} else {
+			BookmarksSaid = "Imported " + Added.text + (Added == 1 ? " bookmark" : " bookmarks") +
+				(Found.length > Added ? " (" + (Found.length - Added).text + " were here already)" : "")
+			sync_soon
+		}
+		show_own "bookmarks"
 	}
 
 	// passwords from another browser: Firefox's or Chrome's exported CSV
@@ -2929,7 +2963,14 @@ object browser : gtk.window {
 			}
 			Body += "</div>"
 		} else if Own == "bookmarks" {
-			Body = "<h1>Bookmarks</h1><p class=sub style='white-space:normal'>Click a name to change it; Enter keeps it.</p>"
+			Body = "<h1>Bookmarks</h1><p class=sub style='white-space:normal'>Click a name to change it; Enter keeps it.</p>" +
+				"<p><button id=importbm onclick=\"post('import bookmarks')\">Import from another browser</button></p>"
+			if BookmarksSaid != "" {
+				Body += "<p class=sub style='white-space:normal'>" + html(BookmarksSaid) + "</p>"
+			}
+			if Places.bookmarks.length == 0 {
+				Body += "<p class=sub style='white-space:normal;max-width:640px'>From Firefox: Bookmarks, Manage bookmarks, Import and Backup, Export Bookmarks to HTML. From Chrome: Bookmarks, Bookmark manager, the ⋮ menu, Export bookmarks. Then import that file here. Chrome's own <code>Bookmarks</code> file (in <code>~/.config/google-chrome/Default</code>) works too.</p>"
+			}
 			str Field = "style='background:transparent;color:" + L.Text + ";border:1px solid transparent;border-radius:" + L.Radius.text + "px;padding:4px 6px;font:inherit;font-weight:600;width:min(520px,60vw)' onfocus=\"this.style.borderColor='" + L.Border + "'\" onblur=\"this.style.borderColor='transparent'\""
 			for P in Places.bookmarks {
 				str T = P.Title == "" ? shown_address(P.Address) : P.Title
