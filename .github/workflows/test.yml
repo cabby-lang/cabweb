@@ -59,11 +59,11 @@ jobs:
         run: brew install libffi pkgconf sdl3 sdl3_ttf openssl jpeg-turbo
       - name: Build Cabby
         run: |
-          git clone --depth 1 --branch "${GITHUB_HEAD_REF:-main}" https://github.com/cabby-lang/cabby /opt/cabby \
-            || git clone --depth 1 https://github.com/cabby-lang/cabby /opt/cabby
-          make -C /opt/cabby -j"$(sysctl -n hw.ncpu)"
-          test -f /opt/cabby/lib/libcabbyguiweb.so
-          echo /opt/cabby >> "$GITHUB_PATH"
+          git clone --depth 1 --branch "${GITHUB_HEAD_REF:-main}" https://github.com/cabby-lang/cabby $HOME/cabby \
+            || git clone --depth 1 https://github.com/cabby-lang/cabby $HOME/cabby
+          make -C $HOME/cabby -j"$(sysctl -n hw.ncpu)"
+          test -f $HOME/cabby/lib/libcabbyguiweb.so
+          echo $HOME/cabby >> "$GITHUB_PATH"
       - name: Check
         run: make check
       - name: Build
