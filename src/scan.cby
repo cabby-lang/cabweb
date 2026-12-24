@@ -1,0 +1,128 @@
+// scan.cby -- the camera held up to a sync code's QR code (the sign-up
+// page's, or another computer's Sync page), for the Sync page's Join.
+//
+// A window of its own: the camera's live view, with the QR code read
+// from it a few times a second. Found is the sync code once one's read
+// (and the window's hidden); Cabweb looks for it while the window shows.
+// On a phone the window's shown over Cabweb's, and Back puts it away.
+
+use gtk
+use camera
+use images
+use time
+use shell
+
+object scanner : gtk.window {
+	gtk.canvas C
+	gtk.label Said
+	camera.stream S
+	images.picture Now
+	str Found              // the sync code read ("" till one is)
+	str Trouble            // why there's no live view ("" if there is)
+	long Looked            // when the last picture was read, in ms
+	bool Open
+
+	void build {
+		set_title "Scan a sync code"
+		set_size 520, 520
+		Said = add_label "Hold the sync code's QR code up to the camera"
+		C = add_canvas 480, 360
+		C.on_draw draw
+		gtk.button Cancel = add_button "Cancel"
+		Cancel.on_click cancelled
+		every time.milliseconds(40), grab
+	}
+
+	// shown, the camera opened (the back one on a phone: it's the one
+	// held up to a screen)
+	void begin {
+		Found = ""
+		Trouble = ""
+		images.picture Nothing
+		Now = Nothing
+		S.close
+		Open = false
+		show   // (built as it's first shown: its label's set after)
+		if !shell.has("CABWEB_TEST_SCAN") {
+			camera.device Mine = camera.chosen
+			if Mine.path == "" {
+				Trouble = "There's no camera here: paste the sync code instead"
+			} else {
+				Open = S.open Mine.path, 1280, 720
+				if !Open {
+					Trouble = "The camera couldn't be opened (another program may be using it, or Cabweb wasn't let use it)"
+				}
+			}
+		}
+		Said.set_text Trouble != "" ? Trouble : "Hold the sync code's QR code up to the camera"
+		C.redraw
+	}
+
+	void cancelled {
+		finish
+	}
+
+	void finish {
+		S.close
+		Open = false
+		hide
+	}
+
+	void grab {
+		if !showing {
+			if Open {
+				S.close
+				Open = false
+			}
+			return
+		}
+		images.picture P
+		if shell.has "CABWEB_TEST_SCAN" {
+			if Now.is_empty {
+				P = images.load shell.get("CABWEB_TEST_SCAN")
+			}
+		} else if Open {
+			P = S.next 0
+		}
+		if P.is_empty {
+			return
+		}
+		Now = P
+		C.redraw
+		// (read a few times a second, at a size it reads quickly)
+		long At = gtk.now_ms
+		if At - Looked < 250 && !shell.has("CABWEB_TEST_SCAN") {
+			return
+		}
+		Looked = At
+		images.picture Small = Now.width > 960 ? Now.scaled_to_fit(960, 960) : Now.copy
+		for Text in Small.qr_codes {
+			if Text.starts_with "cabweb-sync:" {
+				Found = Text.copy
+				finish
+				return
+			}
+		}
+	}
+
+	void draw {
+		double W = (double)C.width
+		double H = (double)C.height
+		C.set_color "#000000"
+		C.fill_rectangle 0.0, 0.0, W, H
+		if Now.is_empty {
+			return
+		}
+		// (as big as fits, its shape kept)
+		double Pw = (double)Now.width
+		double Ph = (double)Now.height
+		double Scale = W / Pw < H / Ph ? W / Pw : H / Ph
+		double Dw = Pw * Scale
+		double Dh = Ph * Scale
+		C.picture_scaled (W - Dw) / 2.0, (H - Dh) / 2.0, Dw, Dh, Now
+		// a square to aim with
+		double Side = (Dw < Dh ? Dw : Dh) * 0.6
+		C.set_color "#ffffff"
+		C.rectangle (W - Side) / 2.0, (H - Side) / 2.0, Side, Side
+	}
+}

@@ -1,0 +1,10 @@
+// read_qr.cby FILE -- the QR codes in a picture, a line each: the Sync
+// page's, as a phone's camera would read it off the screen
+use images
+
+int main int Argc, str Argv[] {
+	for Text in images.load(Argv[1]).qr_codes {
+		println Text
+	}
+	return 0
+}
