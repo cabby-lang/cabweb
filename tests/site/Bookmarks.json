@@ -1,0 +1,22 @@
+{
+   "checksum": "0",
+   "roots": {
+      "bookmark_bar": {
+         "children": [ {
+            "date_added": "13300000000000000", "guid": "a", "id": "5", "name": "Cabby", "type": "url",
+            "url": "https://cabby-lang.github.io/"
+         }, {
+            "children": [ {
+               "date_added": "13300000000000001", "guid": "b", "id": "7", "name": "Old English", "type": "url",
+               "url": "https://www.oldenglishtranslator.co.uk/"
+            } ],
+            "date_added": "13300000000000002", "guid": "c", "id": "6", "name": "Languages", "type": "folder"
+         } ],
+         "date_added": "13300000000000003", "guid": "d", "id": "1", "name": "Bookmarks bar", "type": "folder"
+      },
+      "other": { "children": [ { "name": "Perseus again", "type": "url", "url": "https://www.perseus.tufts.edu/hopper/", "id": "9" } ],
+         "name": "Other bookmarks", "type": "folder", "id": "2" },
+      "synced": { "children": [ ], "name": "Mobile bookmarks", "type": "folder", "id": "3" }
+   },
+   "version": 1
+}

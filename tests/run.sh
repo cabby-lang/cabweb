@@ -103,7 +103,7 @@ run() {
 
 # what's in places.db: sql "SELECT ..."
 sql() {
-	python3 -c "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); print('|'.join(str(v) for r in db.execute(sys.argv[2]) for v in r))" \
+	python3 -c "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); print('|'.join(str(v) for r in db.execute(sys.argv[2]) for v in r)); db.commit()" \
 		"$HOMEDIR/.local/share/cabweb/places.db" "$1"
 }
 
@@ -209,6 +209,21 @@ fi
 # Bookmark removed again (Ctrl+D on a bookmarked page)
 run unbookmark "wait 3000; shortcut ctrl+d; wait 300" "$SITE/demo.html"
 check "unbookmarked" "0" "$(sql 'SELECT count(*) FROM bookmarks WHERE deleted = 0')"
+
+# bookmarks from another browser: Firefox's exported HTML (its folders,
+# a place: and a javascript: left out), then Chrome's own Bookmarks file,
+# a bookmark that's here already left as it is
+if [[ $CLICKS == 1 ]]; then
+	XDO="xdotool mousemove 180 285 click 1" XDO_WAIT=5 \
+		run import-html "wait 2500; press 1 1236 20; wait 300; press 2 60 146; wait 4500; pick $HERE/site/bookmarks.html; wait 1500; shot ${SHOTS:-$TMP}/bookmarks.png" "about:blank"
+	check "imported: Firefox's" "Perseus Digital Library|https://www.perseus.tufts.edu/hopper/|Wiktionary & friends|https://en.wiktionary.org/wiki/Wiktionary:Main_Page?a=1&b=2|Ultimate Guitar 'tabs'|https://www.ultimate-guitar.com/" \
+		"$(sql 'SELECT title, address FROM bookmarks WHERE deleted = 0 ORDER BY id')"
+	XDO="xdotool mousemove 180 285 click 1" XDO_WAIT=5 \
+		run import-json "wait 2500; press 1 1236 20; wait 300; press 2 60 146; wait 4500; pick $HERE/site/Bookmarks.json; wait 1500" "about:blank"
+	check "imported: Chrome's" "Perseus Digital Library|Wiktionary & friends|Ultimate Guitar 'tabs'|Cabby|Old English" \
+		"$(sql 'SELECT title FROM bookmarks WHERE deleted = 0 ORDER BY id')"
+	sql "DELETE FROM bookmarks" > /dev/null
+fi
 
 # syncing: one server, two computers (two homes, each with a keyring of its
 # own). The first bookmarks a page and saves a password; the second, set up
