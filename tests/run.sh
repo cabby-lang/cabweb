@@ -151,6 +151,13 @@ check "download: nothing panics" "0" "$(grep -c -i 'panic' "$TMP/download.out")"
 run home "wait 2500; press 1 1236 25; wait 400; shot ${SHOTS:-$TMP}/menu.png; press 2 60 346; wait 800" "$SITE/demo.html"
 check "added to home" "1" "$(grep -l "Exec=.*\"$SITE/demo.html\"" "$HOMEDIR"/.local/share/applications/cabweb-*.desktop 2>/dev/null | wc -l | tr -d ' ')"
 check "home: nothing panics" "0" "$(grep -c -i 'panic' "$TMP/home.out")"
+check "added to home: kept as an app" "1" "$(grep -c "^apps .*$SITE/demo.html" "$HOMEDIR/.config/cabweb/settings" 2>/dev/null)"
+# opened from there: as an app (one card: back, forward, reload, Home, its
+# title; no address, bookmarks or menu), Home its own address
+run app "wait 2500; shot ${SHOTS:-$TMP}/app.png; wait 100" "$SITE/demo.html"
+check "an app: nothing panics" "0" "$(grep -c -i 'panic' "$TMP/app.out")"
+# (the rest as usual tabs again)
+sed -i '/^apps /d' "$HOMEDIR/.config/cabweb/settings"
 
 # a private window keeps no history (and shows its glasses)
 run private "wait 3000; shot ${SHOTS:-$TMP}/private.png" --private "$SITE/two.html"
@@ -195,7 +202,7 @@ fi
 
 # the menu put away by a click on the page (as anywhere else)
 if [[ $CLICKS == 1 ]]; then
-	XDO="xdotool mousemove 500 600 click 1" XDO_WAIT=5 CABWEB_TELL=1 run menu-away "wait 2500; press 1 1236 25; wait 4000" "$SITE/demo.html"
+	XDO="xdotool mousemove 500 600 click 1" XDO_WAIT=7 CABWEB_TELL=1 run menu-away "wait 3500; press 1 1236 25; wait 6000" "$SITE/two.html"
 	check "menu: a click on the page puts it away" "1" "$(grep -c 'menu put away: the page clicked' "$TMP/menu-away.out")"
 fi
 

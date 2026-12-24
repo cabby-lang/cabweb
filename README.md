@@ -100,6 +100,14 @@ cabweb --private [ADDRESS]
   them all.
 - **The menu** (☰) is a card under its button, everything in it a row.
   A click anywhere else (the page too) puts it away, as does Escape.
+- **Pages on the home screen open as apps.** A page added with **Add to
+  home screen**, opened from there (the launcher, or a phone's home
+  screen), has a bar of one card: back, forward, reload, Home (its own
+  address) and its title, with no address, bookmarks or menu, so it feels
+  like an app of its own. Pages added before this need adding again.
+- **Your own network, typed plainly.** An address like `192.168.1.1`,
+  `nas.local` or `router.lan` opens with `http://` (they have no
+  certificate); anything else is tried with `https://`.
   **Add to home screen** puts the page in your launcher (a `.desktop`
   file opening it in Cabweb, with the site's icon), or on a phone's home
   screen.
