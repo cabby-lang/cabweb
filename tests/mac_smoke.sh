@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Cabweb on a Mac (gui's windows, its pages the Mac's own WebKit): a page
 # opened and bookmarked, a new tab and the page again by its suggestion,
-# a download. What it keeps (places.db) read afterwards.
+# a download. What it keeps (places.db, in Application Support as a Mac
+# keeps an app's things) read afterwards.
 #
 # Usage: tests/mac_smoke.sh ./cabweb
 set -u
@@ -31,7 +32,7 @@ run() {
 
 sql() {
 	python3 -c "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); print('|'.join(str(v) for r in db.execute(sys.argv[2]) for v in r))" \
-		"$HOMEDIR/.local/share/cabweb/places.db" "$1"
+		"$HOMEDIR/Library/Application Support/cabweb/places.db" "$1"
 }
 
 check() {
