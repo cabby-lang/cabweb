@@ -101,6 +101,8 @@ object tab {
 	int ShotWidth
 	int ShotHeight
 	bool Shooting      // one's being drawn
+	str ShotOf         // (what the last picture was of: its address and title, drawn again only once they change)
+	long ShotAt        // (and when, in ms: one's taken at most each minute while they don't)
 	str Title          // its title, as it was last (a change in the background: it wants you)
 	bool Calls         // in the background, its title changed: a new message, a reply ("(2) Inbox")
 	str App            // a page added to the home screen, opened from there: its address (its Home); "" for a usual tab
@@ -530,6 +532,20 @@ object browser : gtk.window {
 		if Tabs[Current].Page.address == "" || Tabs[Current].Page.address == "about:blank" {
 			return
 		}
+		// (only when the page has changed, or once a minute: a page drawn
+		// into a picture, and saved, is work for a slow computer)
+		str Of = Tabs[Current].Page.address + "\t" + Tabs[Current].Page.title
+		long Now = gtk.now_ms
+		if Of == Tabs[Current].ShotOf && Now - Tabs[Current].ShotAt < 60000 {
+			return
+		}
+		take_picture
+	}
+
+	// the shown tab's page drawn into a picture now, for its card
+	void take_picture {
+		Tabs[Current].ShotOf = Tabs[Current].Page.address + "\t" + Tabs[Current].Page.title
+		Tabs[Current].ShotAt = gtk.now_ms
 		if !directories.exists(shots_folder) {
 			directories.make shots_folder
 		}
@@ -2115,6 +2131,13 @@ object browser : gtk.window {
 	void open_switcher {
 		if Switching {
 			return
+		}
+		// (the page shown, drawn afresh for its card if it's a while since)
+		if Tabs.length > 0 && !Tabs[Current].Shooting && Tabs[Current].Own == "" && gtk.now_ms - Tabs[Current].ShotAt > 4000 {
+			str A = Tabs[Current].Page.address
+			if A != "" && A != "about:blank" {
+				take_picture
+			}
 		}
 		Switching = true
 		SwitchTyped = ""
