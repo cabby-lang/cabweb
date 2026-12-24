@@ -286,7 +286,13 @@ if [[ $HAVE_KEYRING == 1 && -x "$SYNCER" ]] && command -v cabby > /dev/null; the
 		# which a phone held up to the screen reads
 		XDO="xdotool mousemove 288 330 click 1" XDO_WAIT=5 \
 			run sync9 "wait 2500; press 1 1236 20; wait 300; press 2 60 226; wait 4000; shot ${SHOTS:-$TMP}/sync-code.png" "about:blank"
-		check "the sync code's QR code" "$CODE" "$(cabby "$HERE/read_qr.cby" "${SHOTS:-$TMP}/sync-code.png" 2> /dev/null | head -1)"
+		# (where the window can be shot: Debian's WebKitGTK gives none on the
+		# virtual display)
+		if [[ -s "${SHOTS:-$TMP}/sync-code.png" ]]; then
+			check "the sync code's QR code" "$CODE" "$(cabby "$HERE/read_qr.cby" "${SHOTS:-$TMP}/sync-code.png" 2> /dev/null | head -1)"
+		else
+			echo "(the sync code's QR code: not checked, the window couldn't be shot here)"
+		fi
 	fi
 	HOMEDIR=$TMP/home
 else
