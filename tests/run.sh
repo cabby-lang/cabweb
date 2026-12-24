@@ -274,6 +274,25 @@ if [[ $HAVE_KEYRING == 1 && -x "$SYNCER" ]] && command -v cabby > /dev/null; the
 			run sync7 "wait 2500; press 1 1236 20; wait 300; press 2 60 226; wait 9000" "about:blank"
 		check "joined: settings" "http://localhost:$SYNC_PORT" "$(sed -n 's/^sync_server *= *//p; s/^sync_server *//p' "$HOMEDIR/.config/cabweb/settings" 2>/dev/null | head -1)"
 		check "joined: history" "1" "$(sql "SELECT count(*) FROM history WHERE address = '$SITE/demo.html'")"
+		# a fourth: the sync code's QR code held up to the camera (a picture
+		# of it, here), Scan its QR code beside Join
+		cabby "$HERE/qr.cby" "$CODE" "$TMP/code.png" 2> /dev/null
+		HOMEDIR=$TMP/fourth
+		mkdir -p "$HOMEDIR"
+		CABWEB_TEST_SCAN="$TMP/code.png" XDO="xdotool mousemove 236 682 click 1" XDO_WAIT=5 \
+			run sync8 "wait 2500; press 1 1236 20; wait 300; press 2 60 226; wait 9000" "about:blank"
+		check "scanned: settings" "http://localhost:$SYNC_PORT" "$(sed -n 's/^sync_server *= *//p; s/^sync_server *//p' "$HOMEDIR/.config/cabweb/settings" 2>/dev/null | head -1)"
+		# its Sync page: Show the sync code, and it's there as a QR code too,
+		# which a phone held up to the screen reads
+		XDO="xdotool mousemove 288 330 click 1" XDO_WAIT=5 \
+			run sync9 "wait 2500; press 1 1236 20; wait 300; press 2 60 226; wait 4000; shot ${SHOTS:-$TMP}/sync-code.png" "about:blank"
+		# (where the window can be shot: Debian's WebKitGTK gives none on the
+		# virtual display)
+		if [[ -s "${SHOTS:-$TMP}/sync-code.png" ]]; then
+			check "the sync code's QR code" "$CODE" "$(cabby "$HERE/read_qr.cby" "${SHOTS:-$TMP}/sync-code.png" 2> /dev/null | head -1)"
+		else
+			echo "(the sync code's QR code: not checked, the window couldn't be shot here)"
+		fi
 	fi
 	HOMEDIR=$TMP/home
 else

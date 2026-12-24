@@ -189,6 +189,9 @@ Then, in Cabweb, open the menu's **Sync** page:
    its Sync page, under "Show the sync code") and press "Join". The code
    holds the server's address, the token and the key, so treat it as you
    would a password.
+   On a phone (or any computer with a camera), press **Scan its QR
+   code** instead and hold it up to the QR code: "Show the sync code"
+   shows one under the code, and so does the public sign-up page.
 
 How it works:
 - The server keeps one locked blob each for bookmarks, history and

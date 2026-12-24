@@ -1,0 +1,13 @@
+// qr.cby TEXT FILE -- a QR code of the text, saved as a PNG: a sync code
+// for the scanning test, in place of a camera's picture
+use images
+
+int main int Argc, str Argv[] {
+	images.picture Q = images.qr_code Argv[1], 8
+	images.picture Desk = images.new Q.width + 200, Q.height + 120
+	Desk.set_color "#5a5a5a"
+	Desk.fill_rectangle 0, 0, Desk.width, Desk.height
+	Desk.draw Q, 100, 60
+	Desk.save Argv[2]
+	return 0
+}
