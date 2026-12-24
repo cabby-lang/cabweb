@@ -138,7 +138,7 @@ run switcher "wait 2000; shortcut ctrl+t; wait 500; key escape; wait 200; shortc
 check "switcher" "0" "$(grep -c -i 'panic' "$TMP/switcher.out")"
 # the tabs opened a while after the page's picture was taken (and never
 # shown): the card shows it, as a new one's drawn (it stopped Cabweb)
-run switcher-later "wait 7000; shortcut ctrl+shift+a; wait 1500; key escape; wait 200" "$SITE/two.html"
+run switcher-later "wait 7000; shortcut ctrl+shift+a; wait 1500; key escape; wait 200" "$SITE/demo.html"
 check "switcher later" "0" "$(grep -c -i 'panic' "$TMP/switcher-later.out")"
 
 # a download: saved once in Downloads, the strip under the bar shows it
