@@ -3,9 +3,14 @@ CABBY ?= cabby
 PREFIX ?= /usr/local
 # its windows: gtk's (pages drawn by WebKitGTK), or gui's (pages drawn by
 # WPE WebKit 2.52 or later, and shown by Cabby's own gui: Arch has it,
-# Debian 13 not yet). `make WINDOWS=gui`. `make apk`: an Android app, gui's
+# Debian 13 not yet; a Mac's own WebKit). `make WINDOWS=gui`. `make apk`: an Android app, gui's
 # windows with the phone's own WebView
+# On a Mac it's gui's, its pages the Mac's own WebKit (Safari's engine).
+ifeq ($(shell uname -s),Darwin)
+WINDOWS ?= gui
+else
 WINDOWS ?= gtk
+endif
 
 ifeq ($(WINDOWS),gui)
 # (the same sources, with use gui for use gtk)
@@ -52,14 +57,19 @@ check: $(SOURCES)
 test: cabweb cabweb-sync
 	CABWEB_WINDOWS=$(WINDOWS) tests/run.sh ./cabweb ./cabweb-sync
 
+# (a Mac's install has no -D: the folders made first; and no menu entry or
+# systemd there)
 install: cabweb cabweb-sync
-	install -Dm755 cabweb $(DESTDIR)$(PREFIX)/bin/cabweb
-	install -Dm755 cabweb-sync $(DESTDIR)$(PREFIX)/bin/cabweb-sync
+	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/cabby/settings
+	install -m755 cabweb $(DESTDIR)$(PREFIX)/bin/cabweb
+	install -m755 cabweb-sync $(DESTDIR)$(PREFIX)/bin/cabweb-sync
+	install -m644 data/cabweb.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabweb.settings
+ifneq ($(shell uname -s),Darwin)
 	install -Dm644 data/cabweb.desktop $(DESTDIR)$(PREFIX)/share/applications/cabweb.desktop
-	install -Dm644 data/cabweb.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabweb.settings
 	sed 's|/usr/local/bin|$(PREFIX)/bin|' data/cabweb-sync.service > cabweb-sync.service.made
 	install -Dm644 cabweb-sync.service.made $(DESTDIR)$(PREFIX)/lib/systemd/user/cabweb-sync.service
 	rm -f cabweb-sync.service.made
+endif
 
 # on a server: cabweb-sync as the system's own service, run as a user of
 # its own (made now by systemd-sysusers), whoever's logged in

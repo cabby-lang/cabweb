@@ -1,6 +1,6 @@
 # Cabweb built and tested, with Cabby built from its main branch (or its
 # branch of the same name), on Arch and Debian: its pages shown by WebKitGTK
-# in a virtual display.
+# in a virtual display; and on a Mac, by the Mac's own WebKit.
 name: test
 
 on:
@@ -47,6 +47,29 @@ jobs:
         run: make check WINDOWS=${{ matrix.windows }}
       - name: Build and test
         run: make test WINDOWS=${{ matrix.windows }}
+
+  mac:
+    # Cabweb on a Mac: gui's windows, its pages the Mac's own WebKit
+    # (WKWebView). Built and checked, and opened on a page of its own
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what Cabby builds with
+        run: brew install libffi pkgconf sdl3 sdl3_ttf openssl jpeg-turbo
+      - name: Build Cabby
+        run: |
+          git clone --depth 1 --branch "${GITHUB_HEAD_REF:-main}" https://github.com/cabby-lang/cabby /opt/cabby \
+            || git clone --depth 1 https://github.com/cabby-lang/cabby /opt/cabby
+          make -C /opt/cabby -j"$(sysctl -n hw.ncpu)"
+          test -f /opt/cabby/lib/libcabbyguiweb.so
+          echo /opt/cabby >> "$GITHUB_PATH"
+      - name: Check
+        run: make check
+      - name: Build
+        run: make
+      - name: Open a page
+        run: tests/mac_smoke.sh ./cabweb
 
   android:
     # Cabweb as an Android app (make apk: gui's windows, its pages the
