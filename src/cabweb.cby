@@ -117,6 +117,7 @@ object browser : gtk.window {
 	vault Vault
 	syncer Sync
 	bool ShowCode      // the Sync page showing the sync code
+	str CodeCopied     // (said under its Copy, once it is)
 	str BookmarksSaid  // how the last bookmarks import went, for the Bookmarks page
 	scanner Scan       // the camera held up to a sync code's QR code
 	bool Scanning      // (its window's out: looked at for what it reads)
@@ -798,8 +799,13 @@ object browser : gtk.window {
 			Scanning = true
 		} else if M == "sync now" {
 			sync_now
+		} else if M == "sync copy" {
+			gtk.set_clipboard Sync.code
+			CodeCopied = "Copied: now Join your sync in the other app"
+			show_own "sync"
 		} else if M == "sync code" {
 			ShowCode = !ShowCode
+			CodeCopied = ""
 			show_own "sync"
 		} else if M == "sync stop" {
 			Sync.stop
@@ -3130,8 +3136,9 @@ object browser : gtk.window {
 					(Sync.Problem != "" ? html(Sync.Problem) : Sync.Syncs > 0 ? "Synced: all up to date" : "Not synced yet since Cabweb started") + "</div></div>" +
 					"<p><button onclick=\"post('sync now')\">Sync now</button> <button onclick=\"post('sync code')\">" + (ShowCode ? "Hide" : "Show") + " the sync code</button> <button onclick=\"post('sync stop')\">Stop syncing on this computer</button></p>"
 				if ShowCode {
-					Body += "<p class=sub style='white-space:normal;max-width:640px'>For your other computers' Sync page. It's the key to everything synced: keep it to yourself.</p>" +
+					Body += "<p class=sub style='white-space:normal;max-width:640px'>For your other computers' Sync page, and the other apps' (CabMail on a phone: copy it, then its Join your sync). It's the key to everything synced: keep it to yourself.</p>" +
 						"<div id=code class=card style='max-width:640px;word-break:break-all;font-family:monospace;user-select:all'>" + html(Sync.code) + "</div>" +
+						"<p><button id=copycode onclick=\"post('sync copy')\">Copy the sync code</button> <span class=sub>" + html(CodeCopied) + "</span></p>" +
 						"<p class=sub style='white-space:normal;max-width:640px'>Or, on a phone: Sync, <b>Scan its QR code</b>, held up to this.</p>" +
 						"<img id=qr alt='The sync code as a QR code' style='width:260px;height:260px;image-rendering:pixelated;border-radius:8px' src='" + qr_data(Sync.code) + "'>"
 				}
