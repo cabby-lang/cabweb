@@ -47,6 +47,7 @@ use local address
 use local vault
 use local signin
 use local sync
+use local scan
 use time
 use json
 use secrets
@@ -115,6 +116,8 @@ object browser : gtk.window {
 	syncer Sync
 	bool ShowCode      // the Sync page showing the sync code
 	str BookmarksSaid  // how the last bookmarks import went, for the Bookmarks page
+	scanner Scan       // the camera held up to a sync code's QR code
+	bool Scanning      // (its window's out: looked at for what it reads)
 	moment PwShown     // the computer's password typed for the Passwords page then (shown for five minutes after)
 	bool PwChecking    // that password being checked (PAM's, as logging in checks it)
 	str PwSaid         // what the check said, if it was wrong
@@ -251,6 +254,7 @@ object browser : gtk.window {
 		web.on_download downloaded
 		// (a page on the home screen tapped while Cabweb's open, on a phone)
 		every time.seconds(1), anything_opened
+		every time.milliseconds(250), scanned
 		add_shortcut "ctrl+l", edit_address
 		add_shortcut "ctrl+t", new_tab_key
 		add_shortcut "ctrl+w", close_tab_key
@@ -612,6 +616,44 @@ object browser : gtk.window {
 		return "data:image/png;base64," + files.read_bytes(F).base64
 	}
 
+	// a QR code of the text, as a page can show it (a data address): drawn
+	// in memory's own folder, read, and gone again at once
+	str qr_data const str &Text const {
+		images.picture Q = images.qr_code Text, 6
+		if Q.is_empty {
+			return ""
+		}
+		directories.make shots_folder else {
+			return ""
+		}
+		str F = shots_folder + "/qr.png"
+		Q.save F
+		str Data = "data:image/png;base64," + files.read_bytes(F).base64
+		files.delete F else {
+			return Data
+		}
+		return Data
+	}
+
+	// what the camera read, for the Sync page's Join (its window's put away
+	// once it's read one, or by Cancel or Back)
+	void scanned {
+		if !Scanning {
+			return
+		}
+		if Scan.Found != "" {
+			Scanning = false
+			SyncSaid = Sync.join Scan.Found
+			Scan.Found = ""
+			if SyncSaid == "" {
+				sync_now
+			}
+			show_own "sync"
+		} else if !Scan.showing {
+			Scanning = false
+		}
+	}
+
 	// a page that opened another (a link to a new tab, a sign-in's pop-up):
 	// a tab of its own, still the opener's to talk to (a sign-in with Google
 	// answers the page that opened it, then closes itself)
@@ -735,6 +777,9 @@ object browser : gtk.window {
 				sync_now
 			}
 			show_own "sync"
+		} else if M == "sync scan" {
+			Scan.begin
+			Scanning = true
 		} else if M == "sync now" {
 			sync_now
 		} else if M == "sync code" {
@@ -3055,14 +3100,17 @@ object browser : gtk.window {
 					"<h2 style='font-size:18px;margin:28px 0 8px'>Another computer</h2>" +
 					"<p class=sub style='white-space:normal'>The sync code from the first computer's Sync page.</p>" +
 					"<input id=c placeholder='cabweb-sync:...' " + Field + "><br>" +
-					"<p><button id=join onclick=\"post('sync join ' + document.getElementById('c').value)\">Join</button></p>"
+					"<p><button id=join onclick=\"post('sync join ' + document.getElementById('c').value)\">Join</button> " +
+					"<button id=scan onclick=\"post('sync scan')\">Scan its QR code</button></p>"
 			} else {
 				Body += "<div class=card style='max-width:640px'>Syncing with " + html(Sync.Server) + "<div class=sub style='white-space:normal'>" +
 					(Sync.Problem != "" ? html(Sync.Problem) : Sync.Syncs > 0 ? "Synced: all up to date" : "Not synced yet since Cabweb started") + "</div></div>" +
 					"<p><button onclick=\"post('sync now')\">Sync now</button> <button onclick=\"post('sync code')\">" + (ShowCode ? "Hide" : "Show") + " the sync code</button> <button onclick=\"post('sync stop')\">Stop syncing on this computer</button></p>"
 				if ShowCode {
 					Body += "<p class=sub style='white-space:normal;max-width:640px'>For your other computers' Sync page. It's the key to everything synced: keep it to yourself.</p>" +
-						"<div id=code class=card style='max-width:640px;word-break:break-all;font-family:monospace;user-select:all'>" + html(Sync.code) + "</div>"
+						"<div id=code class=card style='max-width:640px;word-break:break-all;font-family:monospace;user-select:all'>" + html(Sync.code) + "</div>" +
+						"<p class=sub style='white-space:normal;max-width:640px'>Or, on a phone: Sync, <b>Scan its QR code</b>, held up to this.</p>" +
+						"<img id=qr alt='The sync code as a QR code' style='width:260px;height:260px;image-rendering:pixelated;border-radius:8px' src='" + qr_data(Sync.code) + "'>"
 				}
 			}
 		} else if Own == "downloads" {
