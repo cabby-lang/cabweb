@@ -469,9 +469,12 @@ object browser : gtk.window {
 			}
 			Tabs[I].Title = T.copy
 			// (its picture, drawn: shown on its card)
-			if Tabs[I].Shooting && files.exists(shot_file(I)) {
+			if Tabs[I].Shooting && files.exists(shot_file(I) + ".next") {
 				Tabs[I].Shooting = false
 				str F = shot_file I
+				files.rename F + ".next", F else {
+					return
+				}
 				gtk.forget_picture F
 				Tabs[I].Shot = F.copy
 				Tabs[I].ShotWidth = images.file_width F
@@ -549,12 +552,15 @@ object browser : gtk.window {
 		if !directories.exists(shots_folder) {
 			directories.make shots_folder
 		}
-		str F = shot_file Current
-		if files.exists F {
-			files.delete F
+		// (drawn into a file of its own, and put in the shown one's place
+		// once it's done: the card shows the last one till then, and never
+		// a file that's gone, which stopped Cabweb as the tabs opened)
+		str Next = shot_file(Current) + ".next"
+		if files.exists Next {
+			files.delete Next
 		}
 		Tabs[Current].Shooting = true
-		Tabs[Current].Page.snapshot F, 520
+		Tabs[Current].Page.snapshot Next, 520
 	}
 
 	// the window closed: its tabs' pictures gone
@@ -570,6 +576,9 @@ object browser : gtk.window {
 		if files.exists F {
 			gtk.forget_picture F
 			files.delete F
+		}
+		if files.exists F + ".next" {
+			files.delete F + ".next"
 		}
 	}
 
