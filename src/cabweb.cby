@@ -3088,10 +3088,40 @@ object browser : gtk.window {
 				Body += "<p class=sub style='white-space:normal;max-width:640px'>From Firefox: Bookmarks, Manage bookmarks, Import and Backup, Export Bookmarks to HTML. From Chrome: Bookmarks, Bookmark manager, the ⋮ menu, Export bookmarks. Then import that file here. Chrome's own <code>Bookmarks</code> file (in <code>~/.config/google-chrome/Default</code>) works too.</p>"
 			}
 			str Field = "style='background:transparent;color:" + L.Text + ";border:1px solid transparent;border-radius:" + L.Radius.text + "px;padding:4px 6px;font:inherit;font-weight:600;width:min(520px,60vw)' onfocus=\"this.style.borderColor='" + L.Border + "'\" onblur=\"this.style.borderColor='transparent'\""
-			// (each row dragged by its handle, and dropped on another to go
-			// before it, or under the last to go at the end: the order the
-			// bar and the suggestions keep, synced)
-			Body += "<script>let dragged = null; function dropped(e, before) { e.preventDefault(); if (dragged !== null && dragged !== before) post('move ' + JSON.stringify({a: dragged, before: before})); dragged = null; }</script>"
+			// (each row dragged by its handle, with the mouse or a finger: the
+			// row itself goes up and down with it, lifted, and the others
+			// slide out of its way; let go, it's put where it is: the order
+			// the bar and the suggestions keep, synced)
+			Body += "<script>" +
+				"let drag = null;" +
+				"function grab(e, handle) {" +
+				" e.preventDefault(); const row = handle.closest('.bmrow'); const rows = [...document.querySelectorAll('.bmrow')];" +
+				" const tops = rows.map(r => r.getBoundingClientRect().top + window.scrollY); const from = rows.indexOf(row);" +
+				" const step = rows.length > 1 ? (from + 1 < rows.length ? tops[from + 1] - tops[from] : tops[from] - tops[from - 1]) : 0;" +
+				" drag = {row: row, rows: rows, tops: tops, from: from, to: from, step: step, y0: e.pageY};" +
+				" handle.setPointerCapture(e.pointerId); handle.style.cursor = 'grabbing';" +
+				" row.classList.add('lifted'); rows.forEach(r => { if (r !== row) r.style.transition = 'transform 0.15s ease'; });" +
+				"}" +
+				"function moved(e) {" +
+				" if (!drag) return;" +
+				" if (e.clientY < 48) window.scrollBy(0, -12); else if (e.clientY > window.innerHeight - 48) window.scrollBy(0, 12);" +
+				" const dy = e.pageY - drag.y0; drag.row.style.transform = 'translateY(' + dy + 'px)';" +
+				// (where it'd go: the place its middle is nearest)
+				" const to = Math.max(0, Math.min(drag.rows.length - 1, drag.from + Math.round(dy / drag.step)));" +
+				" drag.to = to;" +
+				" drag.rows.forEach((r, i) => { if (r === drag.row) return; let s = 0;" +
+				"  if (drag.from < to && i > drag.from && i <= to) s = -drag.step; if (drag.from > to && i >= to && i < drag.from) s = drag.step;" +
+				"  r.style.transform = s ? 'translateY(' + s + 'px)' : ''; });" +
+				"}" +
+				"function dropped(e) {" +
+				" if (!drag) return; const d = drag; drag = null;" +
+				" d.row.style.transition = 'transform 0.15s ease'; d.row.style.transform = 'translateY(' + (d.to - d.from) * d.step + 'px)';" +
+				" if (d.to === d.from) { setTimeout(() => { d.row.classList.remove('lifted'); d.rows.forEach(r => { r.style.transform = ''; r.style.transition = ''; }); }, 160); return; }" +
+				" const before = d.to > d.from ? (d.to + 1 < d.rows.length ? d.rows[d.to + 1].dataset.a : '') : d.rows[d.to].dataset.a;" +
+				" setTimeout(() => post('move ' + JSON.stringify({a: d.row.dataset.a, before: before})), 160);" +
+				"}" +
+				"</script>" +
+				"<style>.bmrow { position: relative; } .bmrow.lifted { z-index: 5; } .bmrow.lifted .card { box-shadow: 0 10px 28px rgba(0,0,0,0.35); outline: 2px solid " + L.Accent + "; }</style>"
 			list place All = Places.bookmarks
 			for N in All.length {
 				place P = All[N].copy
@@ -3104,14 +3134,11 @@ object browser : gtk.window {
 				str Arrow = "style='min-width:44px;padding:8px 10px'"
 				str Up = N > 0 ? "<button " + Arrow + " title='Up' onclick=\"post('move up ' + " + A + ")\">↑</button>" : "<button style='min-width:44px;padding:8px 10px;opacity:0.3' disabled>↑</button>"
 				str Down = N + 1 < All.length ? "<button " + Arrow + " title='Down' onclick=\"post('move down ' + " + A + ")\">↓</button>" : "<button style='min-width:44px;padding:8px 10px;opacity:0.3' disabled>↓</button>"
-				Body += "<div class=row ondragover='event.preventDefault()' ondrop=\"dropped(event, " + A + ")\">" +
-					"<span draggable=true title='Drag to move it' style='cursor:grab;padding:0 10px;font-size:20px;user-select:none' ondragstart=\"dragged = " + A + "; event.dataTransfer.setData('text/plain', '')\">⠿</span>" +
+				Body += "<div class='row bmrow' data-a=\"" + html(P.Address) + "\">" +
+					"<span title='Drag to move it' style='cursor:grab;padding:0 10px;font-size:20px;user-select:none;touch-action:none' onpointerdown='grab(event, this)' onpointermove='moved(event)' onpointerup='dropped(event)' onpointercancel='dropped(event)'>⠿</span>" +
 					"<div class=card>" + Pic + "<input value=\"" + html(T) + "\" " + Field + " onkeydown=\"if (event.key == 'Enter') this.blur()\" onchange=\"" + Send + "\">" +
 					"<div class=sub><a href=\"" + html(P.Address) + "\">" + html(shown_address(P.Address)) + "</a></div></div>" +
 					Up + " " + Down + " <button onclick=\"post('remove " + html(P.Address) + "')\">Remove</button></div>"
-			}
-			if All.length > 1 {
-				Body += "<div ondragover='event.preventDefault()' ondrop=\"dropped(event, '')\" style='height:48px'></div>"
 			}
 		} else if Own == "history" {
 			Body = "<h1>History</h1><p><button onclick=\"post('forget history')\">Forget the history</button></p><div class=cards>"
