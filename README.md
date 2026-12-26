@@ -75,7 +75,8 @@ cabweb --private [ADDRESS]
     there's nothing to type, and the file is no use copied off the
     computer.
   - The Passwords page (from the menu) lists them, once you've typed
-    this computer's password (checked as logging in checks it; shown for
+    this computer's password (checked as logging in checks it; on a
+    phone, its own lock asks: a fingerprint, face or PIN; shown for
     five minutes, or until you hide them again). You can copy a password
     there (it's taken off the clipboard half a minute later, if it's
     still there) or remove one, and import passwords exported from
@@ -311,7 +312,8 @@ APPLICATIONS=~/Applications` puts it in your own instead, with no sudo).
 
 `make apk` makes `cabweb.apk`, Cabweb as an Android app: gui's windows,
 with its pages shown by the phone's own WebView, which Cabby lays over the
-window. It needs Cabby 1.113.0 or newer, with its runtime built for
+window. It needs Cabby 1.116.0 or newer (for the Passwords page, which
+the phone's own lock opens), with its runtime built for
 Android (`make android` in Cabby's folder; Cabby's `android/README.md`
 says what that needs). Then put it on the phone with `adb install -r
 cabweb.apk`, or copy it there and open it.
