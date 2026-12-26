@@ -776,7 +776,8 @@ object browser : gtk.window {
 			return
 		} else if M.starts_with "unlock " {
 			// the computer's password, for the Passwords page
-			str Typed = M[7 to M.length - 1]
+			// (on a phone, nothing: its own lock asks)
+			str Typed = M.length > 7 ? M[7 to M.length - 1] : ""
 			if !PwChecking && secrets.begin_login_check("cabweb", Typed) {
 				PwChecking = true
 				PwSaid = ""
@@ -3024,7 +3025,7 @@ object browser : gtk.window {
 			// (locked again after five minutes)
 			after time.minutes(5), passwords_lock
 		} else {
-			PwSaid = "That isn't this computer's password."
+			PwSaid = secrets.login_check_asks_itself ? "It wasn't confirmed: try again" : "That isn't this computer's password."
 		}
 		if Tabs[Current].Own == "passwords" {
 			show_own "passwords"
@@ -3066,7 +3067,22 @@ object browser : gtk.window {
 			".card{display:block;background:" + L.Card + ";border:1px solid " + L.Border + ";border-radius:" + L.Radius.text + "px;padding:16px}.card:hover{background:" + L.Border + "}" +
 			".sub{color:" + L.Subtext + ";font-size:13px;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
 			"button{background:" + L.Card + ";color:" + L.Text + ";border:1px solid " + L.Border + ";border-radius:" + L.Radius.text + "px;padding:10px 16px;font:inherit;cursor:pointer}button:hover{background:" + L.Border + "}" +
-			".row{display:flex;align-items:center;gap:10px;margin-bottom:10px}.row .card{flex:1}"
+			".row{display:flex;align-items:center;gap:10px;margin-bottom:10px}.row .card{flex:1;min-width:0}.acts{display:flex;gap:10px;align-items:center}" +
+			"input{font:inherit}code{overflow-wrap:anywhere}" +
+			// (on a phone, or a window as narrow: words to read and buttons
+			// to tap, a finger's size; the cards one above another, each
+			// row's buttons under it)
+			"@media (max-width:640px){body{font-size:17px;padding:20px 16px 40px}h1{font-size:26px;margin-bottom:16px}h2{font-size:20px!important}" +
+			".sub{font-size:15px}.cards{grid-template-columns:1fr}.card{padding:16px 14px}" +
+			"button{min-height:48px;padding:12px 18px;font-size:16px}p>button,form>button{width:100%;margin:6px 0}" +
+			"input{font-size:17px!important;min-height:48px;box-sizing:border-box;width:100%!important}" +
+			".row{flex-wrap:wrap;margin-bottom:14px}.row .acts{flex-basis:100%;justify-content:flex-end;gap:8px}.row .acts button{flex:1}" +
+			".bmrow .acts{padding-left:44px}.bmrow .acts button{flex:0 0 64px;min-height:44px}.bmrow .acts button:last-child{flex:0 0 auto;margin-left:auto}" +
+			".bmrow .card input{min-height:40px;padding:4px 0!important}" +
+			".handle{font-size:26px!important;padding:12px 8px!important}img#qr{width:min(260px,80vw)!important;height:auto!important}}"
+		// (the words for where it runs: a phone's, or a computer's)
+		str Here = gtk.one_window ? "phone" : "computer"
+		str Click = gtk.one_window ? "Tap" : "Click"
 		str Body
 		if Own == "start" {
 			Body = "<h1>" + (Private ? "A private window" : "Cabweb") + "</h1>"
@@ -3079,7 +3095,7 @@ object browser : gtk.window {
 			}
 			Body += "</div>"
 		} else if Own == "bookmarks" {
-			Body = "<h1>Bookmarks</h1><p class=sub style='white-space:normal'>Click a name to change it; Enter keeps it. Drag one by its handle to put it elsewhere, or move it with its arrows.</p>" +
+			Body = "<h1>Bookmarks</h1><p class=sub style='white-space:normal'>" + Click + " a name to change it; Enter keeps it. Drag one by its handle (⠿) to put it elsewhere, or move it with its arrows.</p>" +
 				"<p><button id=importbm onclick=\"post('import bookmarks')\">Import from another browser</button></p>"
 			if BookmarksSaid != "" {
 				Body += "<p class=sub style='white-space:normal'>" + html(BookmarksSaid) + "</p>"
@@ -3135,10 +3151,10 @@ object browser : gtk.window {
 				str Up = N > 0 ? "<button " + Arrow + " title='Up' onclick=\"post('move up ' + " + A + ")\">↑</button>" : "<button style='min-width:44px;padding:8px 10px;opacity:0.3' disabled>↑</button>"
 				str Down = N + 1 < All.length ? "<button " + Arrow + " title='Down' onclick=\"post('move down ' + " + A + ")\">↓</button>" : "<button style='min-width:44px;padding:8px 10px;opacity:0.3' disabled>↓</button>"
 				Body += "<div class='row bmrow' data-a=\"" + html(P.Address) + "\">" +
-					"<span title='Drag to move it' style='cursor:grab;padding:0 10px;font-size:20px;user-select:none;touch-action:none' onpointerdown='grab(event, this)' onpointermove='moved(event)' onpointerup='dropped(event)' onpointercancel='dropped(event)'>⠿</span>" +
+					"<span class=handle title='Drag to move it' style='cursor:grab;padding:0 10px;font-size:20px;user-select:none;touch-action:none' onpointerdown='grab(event, this)' onpointermove='moved(event)' onpointerup='dropped(event)' onpointercancel='dropped(event)'>⠿</span>" +
 					"<div class=card>" + Pic + "<input value=\"" + html(T) + "\" " + Field + " onkeydown=\"if (event.key == 'Enter') this.blur()\" onchange=\"" + Send + "\">" +
 					"<div class=sub><a href=\"" + html(P.Address) + "\">" + html(shown_address(P.Address)) + "</a></div></div>" +
-					Up + " " + Down + " <button onclick=\"post('remove " + html(P.Address) + "')\">Remove</button></div>"
+					"<span class=acts>" + Up + Down + "<button onclick=\"post('remove " + html(P.Address) + "')\">Remove</button></span></div>"
 			}
 		} else if Own == "history" {
 			Body = "<h1>History</h1><p><button onclick=\"post('forget history')\">Forget the history</button></p><div class=cards>"
@@ -3153,9 +3169,15 @@ object browser : gtk.window {
 			} else if !passwords_open {
 				// (the computer's password first: whoever's at it can't read them all)
 				str Field = "style='background:" + L.Card + ";color:" + L.Text + ";border:1px solid " + L.Border + ";border-radius:" + L.Radius.text + "px;padding:10px 14px;font:inherit;width:min(360px,90%);margin:4px 0'"
-				Body += "<p class=sub style='white-space:normal;max-width:640px'>Type this computer's password to see your saved passwords.</p>" +
-					"<form onsubmit=\"post('unlock ' + document.getElementById('p').value); document.getElementById('p').value = ''; return false\">" +
-					"<input id=p type=password autofocus placeholder='Your password' " + Field + "> <button>Show them</button></form>"
+				if secrets.login_check_asks_itself {
+					// (a phone: its own lock asks, a fingerprint or its PIN)
+					Body += "<p class=sub style='white-space:normal;max-width:640px'>Your phone's lock keeps them: confirm it's you to see your saved passwords.</p>" +
+						"<p><button id=unlock onclick=\"post('unlock ')\">Show them</button></p>"
+				} else {
+					Body += "<p class=sub style='white-space:normal;max-width:640px'>Type this " + Here + "'s password to see your saved passwords.</p>" +
+						"<form onsubmit=\"post('unlock ' + document.getElementById('p').value); document.getElementById('p').value = ''; return false\">" +
+						"<input id=p type=password autofocus placeholder='Your password' " + Field + "> <button>Show them</button></form>"
+				}
 				if PwChecking {
 					Body += "<p class=sub>Checking…</p>"
 				} else if PwSaid != "" {
@@ -3171,7 +3193,7 @@ object browser : gtk.window {
 					}
 					str Who = Vault.Logins[I].User == "" ? "(no name)" : Vault.Logins[I].User
 					Body += "<div class=row><div class=card>" + html(shown_address(Vault.Logins[I].Site)) + "<div class=sub>" + html(Who) + "</div></div>" +
-						"<button onclick=\"post('copy " + I.text + "')\">Copy the password</button><button onclick=\"post('forget " + I.text + "')\">Remove</button></div>"
+						"<span class=acts><button onclick=\"post('copy " + I.text + "')\">Copy the password</button><button onclick=\"post('forget " + I.text + "')\">Remove</button></span></div>"
 				}
 				if Vault.saved_count == 0 {
 					Body += "<p class=sub>None saved yet: Cabweb asks as you sign in to a site.</p>"
@@ -3189,7 +3211,7 @@ object browser : gtk.window {
 						}
 					}
 					Body += "<div class=row><div class=card>" + html(details_words(V)) + "<div class=sub>" + html(Parts.join(", ")) + "</div></div>" +
-						"<button onclick=\"post('forget details " + N.text + "')\">Remove</button></div>"
+						"<span class=acts><button onclick=\"post('forget details " + N.text + "')\">Remove</button></span></div>"
 				}
 				if Kept.length == 0 {
 					Body += "<p class=sub style='white-space:normal'>None kept yet: as you send a form with your name, email or address, Cabweb asks whether to keep them, to fill in the next.</p>"
@@ -3201,7 +3223,7 @@ object browser : gtk.window {
 			if Private {
 				Body += "<p class=sub style='white-space:normal'>A private window never syncs.</p>"
 			} else if !Sync.on {
-				Body += "<p class=sub style='white-space:normal;max-width:680px'>Your bookmarks, history and saved passwords, the same on each of your computers, through your own cabweb-sync server. Everything is locked before it's sent, with a key that never leaves your computers: the server keeps only what it can't read.</p>"
+				Body += "<p class=sub style='white-space:normal;max-width:680px'>Your bookmarks, history and saved passwords, the same on each of your computers and phones, through your own cabweb-sync server. Everything is locked before it's sent, with a key that never leaves your computers: the server keeps only what it can't read.</p>"
 				if SyncSaid != "" {
 					Body += "<p style='color:" + L.Danger + "'>" + html(SyncSaid) + "</p>"
 				}
@@ -3210,7 +3232,7 @@ object browser : gtk.window {
 					"<input id=s placeholder='The server: myserver:8471' " + Field + "><br>" +
 					"<input id=t placeholder='The account token cabweb-sync new-account gave' " + Field + "><br>" +
 					"<p><button id=begin onclick=\"post('sync begin ' + JSON.stringify({s: document.getElementById('s').value, t: document.getElementById('t').value}))\">Turn sync on</button></p>" +
-					"<h2 style='font-size:18px;margin:28px 0 8px'>Another computer</h2>" +
+					"<h2 style='font-size:18px;margin:28px 0 8px'>Another " + Here + "</h2>" +
 					"<p class=sub style='white-space:normal'>The sync code from the first computer's Sync page.</p>" +
 					"<input id=c placeholder='cabweb-sync:...' " + Field + "><br>" +
 					"<p><button id=join onclick=\"post('sync join ' + document.getElementById('c').value)\">Join</button> " +
@@ -3218,9 +3240,9 @@ object browser : gtk.window {
 			} else {
 				Body += "<div class=card style='max-width:640px'>Syncing with " + html(Sync.Server) + "<div class=sub style='white-space:normal'>" +
 					(Sync.Problem != "" ? html(Sync.Problem) : Sync.Syncs > 0 ? "Synced: all up to date" : "Not synced yet since Cabweb started") + "</div></div>" +
-					"<p><button onclick=\"post('sync now')\">Sync now</button> <button onclick=\"post('sync code')\">" + (ShowCode ? "Hide" : "Show") + " the sync code</button> <button onclick=\"post('sync stop')\">Stop syncing on this computer</button></p>"
+					"<p><button onclick=\"post('sync now')\">Sync now</button> <button onclick=\"post('sync code')\">" + (ShowCode ? "Hide" : "Show") + " the sync code</button> <button onclick=\"post('sync stop')\">Stop syncing on this " + Here + "</button></p>"
 				if ShowCode {
-					Body += "<p class=sub style='white-space:normal;max-width:640px'>For your other computers' Sync page. It's the key to everything synced: keep it to yourself.</p>" +
+					Body += "<p class=sub style='white-space:normal;max-width:640px'>For the Sync page of your other computers and phones. It's the key to everything synced: keep it to yourself.</p>" +
 						"<div id=code class=card style='max-width:640px;word-break:break-all;font-family:monospace;user-select:all'>" + html(Sync.code) + "</div>" +
 						"<p class=sub style='white-space:normal;max-width:640px'>Or, on a phone: Sync, <b>Scan its QR code</b>, held up to this.</p>" +
 						"<img id=qr alt='The sync code as a QR code' style='width:260px;height:260px;image-rendering:pixelated;border-radius:8px' src='" + qr_data(Sync.code) + "'>" +
@@ -3239,7 +3261,7 @@ object browser : gtk.window {
 			}
 			Body += "</div>"
 		}
-		return "<!doctype html><html><head><meta charset=utf-8><title>" + own_title(Own) + "</title><style>" + Css + "</style>" +
+		return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>" + own_title(Own) + "</title><style>" + Css + "</style>" +
 			"<script>function post(m){window.webkit.messageHandlers.cabby.postMessage(m)}</script></head><body>" + Body + "</body></html>"
 	}
 
