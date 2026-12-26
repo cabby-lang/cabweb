@@ -154,7 +154,8 @@ object browser : gtk.window {
 	double DownloadsAt
 	double MoreAt          // (where the bookmarks' ⌄ is, the first one it shows, and the row's foot)
 	long MarksFrom
-	long MarksTotal	double MarksFoot
+	long MarksTotal
+	double MarksFoot
 	long ShelfFrom         // (the downloads before it, put away: not on it)
 	list double ShelfX     // its places: where, what, and which download
 	list double ShelfY
