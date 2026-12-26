@@ -3069,17 +3069,19 @@ object browser : gtk.window {
 			"button{background:" + L.Card + ";color:" + L.Text + ";border:1px solid " + L.Border + ";border-radius:" + L.Radius.text + "px;padding:10px 16px;font:inherit;cursor:pointer}button:hover{background:" + L.Border + "}" +
 			".row{display:flex;align-items:center;gap:10px;margin-bottom:10px}.row .card{flex:1;min-width:0}.acts{display:flex;gap:10px;align-items:center}" +
 			"input{font:inherit}code{overflow-wrap:anywhere}" +
-			// (on a phone, or a window as narrow: words to read and buttons
-			// to tap, a finger's size; the cards one above another, each
-			// row's buttons under it)
-			"@media (max-width:640px){body{font-size:17px;padding:20px 16px 40px}h1{font-size:26px;margin-bottom:16px}h2{font-size:20px!important}" +
-			".sub{font-size:15px}.cards{grid-template-columns:1fr}.card{padding:16px 14px}" +
-			"button{min-height:48px;padding:12px 18px;font-size:16px}p>button,form>button{width:100%;margin:6px 0}" +
-			"input{font-size:17px!important;min-height:48px;box-sizing:border-box;width:100%!important}" +
-			".row{flex-wrap:wrap;margin-bottom:14px}.row .acts{flex-basis:100%;justify-content:flex-end;gap:8px}.row .acts button{flex:1}" +
+			// (a phone's WebView makes long paragraphs' words bigger on its own,
+			// "text autosizing": not here, where they're already the size meant)
+			"html{-webkit-text-size-adjust:100%;text-size-adjust:100%}" +
+			// (on a phone, or a window as narrow: buttons a finger's height,
+			// the cards two across, each row's buttons under it)
+			"@media (max-width:640px){body{font-size:15px;padding:16px 14px 32px}h1{font-size:24px;margin-bottom:14px}h2{font-size:17px!important;margin:22px 0 6px!important}" +
+			".sub{font-size:13px}.cards{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}.card{padding:12px}" +
+			"button{min-height:44px;padding:10px 14px;font-size:15px}p>button,form>button{margin:4px 6px 4px 0}" +
+			"input{font-size:16px!important;min-height:44px;box-sizing:border-box;width:100%!important;padding:8px 12px!important}" +
+			".row{flex-wrap:wrap;margin-bottom:12px}.row .acts{flex-basis:100%;justify-content:flex-end;gap:8px}" +
 			".bmrow .acts{padding-left:44px}.bmrow .acts button{flex:0 0 64px;min-height:44px}.bmrow .acts button:last-child{flex:0 0 auto;margin-left:auto}" +
 			".bmrow .card input{min-height:40px;padding:4px 0!important}" +
-			".handle{font-size:26px!important;padding:12px 8px!important}img#qr{width:min(260px,80vw)!important;height:auto!important}}"
+			".handle{font-size:26px!important;padding:12px 8px!important}img#qr{width:min(240px,70vw)!important;height:auto!important}}"
 		// (the words for where it runs: a phone's, or a computer's)
 		str Here = gtk.one_window ? "phone" : "computer"
 		str Click = gtk.one_window ? "Tap" : "Click"
