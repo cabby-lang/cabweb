@@ -294,7 +294,7 @@ makes those copies of the sources in `build/gui`).
 
 On a Mac, Cabweb is built on gui's windows, with its pages shown by the
 Mac's own WebKit (Safari's engine), which Cabby lays over the window. It
-needs Cabby 1.114.0 or newer, built and installed on the Mac (`brew
+needs Cabby 1.121.0 or newer (a click away puts the menu and the bookmarks' card away), built and installed on the Mac (`brew
 install libffi pkgconf sdl3 sdl3_ttf openssl jpeg-turbo`, then `make` and
 `sudo make install` in Cabby's folder). Then, here:
 

@@ -220,7 +220,14 @@ fi
 # the menu put away by a click on the page (as anywhere else)
 if [[ $CLICKS == 1 ]]; then
 	XDO="xdotool mousemove 500 600 click 1" XDO_WAIT=7 CABWEB_TELL=1 run menu-away "wait 3500; press 1 1236 25; wait 6000" "$SITE/two.html"
-	check "menu: a click on the page puts it away" "1" "$(grep -c 'menu put away: the page clicked' "$TMP/menu-away.out")"
+	check "menu: a click on the page puts it away" "1" "$(grep -c 'menu put away' "$TMP/menu-away.out")"
+fi
+# (gui's windows, as on a Mac, where the page under the card is a picture
+# while it shows: the menu, then a click on the page; the bookmarks' card,
+# then a click on the bar's empty middle)
+if [[ $WINDOWS == gui ]]; then
+	CABWEB_TELL=1 run menu-away-gui "wait 3500; press 1 1236 25; wait 300; mouse 500 600; wait 300; mouse 600 25; wait 300" "$SITE/two.html"
+	check "menu: put away by a click on the page (gui)" "1" "$(grep -c 'menu put away: a click outside it' "$TMP/menu-away-gui.out")"
 fi
 
 # Bookmark removed again (Ctrl+D on a bookmarked page)

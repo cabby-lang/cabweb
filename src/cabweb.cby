@@ -150,6 +150,8 @@ object browser : gtk.window {
 	long TabsMade          // (each tab's number, for its picture's file)
 	gtk.canvas Shelf       // a card floating under a button of the bar: the menu, or the downloads
 	str Pop                // which: "menu", "downloads", or "" (put away)
+	str AwayFrom           // the card a click outside it just put away ("menu", "marks")
+	long AwayAt            // when (gtk.now_ms)
 	double MenuAt          // (where the menu's and the downloads' buttons are on the bar, as drawn last)
 	double DownloadsAt
 	double MoreAt          // (where the bookmarks' ⌄ is, the first one it shows, and the row's foot)
@@ -251,6 +253,10 @@ object browser : gtk.window {
 		Shelf.on_key shelf_keyed
 		Shelf.on_click shelf_clicked
 		Shelf.on_mouse_move shelf_moved
+		// (a click anywhere else, the page's too, puts the menu or the
+		// bookmarks' card away: on a Mac the page under it is a picture
+		// while it shows, so the page's own script didn't hear the click)
+		Shelf.on_click_away shelf_away
 		Shelf.set_description "Cabweb's menu or downloads"
 		Switcher = add_canvas 0, 0
 		Switcher.set_visible false
@@ -1176,6 +1182,26 @@ object browser : gtk.window {
 		Bar.redraw
 	}
 
+	// a press outside the card: the menu's or the bookmarks' put away (and
+	// kept so for the click on its own button that this press may be, so
+	// that click doesn't show it again)
+	void shelf_away {
+		if Pop != "menu" && Pop != "marks" {
+			return
+		}
+		AwayFrom = Pop.copy
+		AwayAt = gtk.now_ms
+		if shell.has "CABWEB_TELL" {
+			println Pop + " put away: a click outside it"
+		}
+		hide_pop
+	}
+
+	// whether the card was just put away by the press of this click
+	bool just_away const str &Kind {
+		return AwayFrom == Kind && gtk.now_ms - AwayAt < 600
+	}
+
 	void shelf_keyed {
 		str K = Shelf.key
 		if K == "escape" {
@@ -1971,6 +1997,8 @@ object browser : gtk.window {
 		} else if What == "menu" {
 			if Pop == "menu" {
 				hide_pop
+			} else if just_away "menu" {
+				AwayFrom = ""
 			} else {
 				show_pop "menu"
 			}
@@ -1982,6 +2010,8 @@ object browser : gtk.window {
 		} else if What == "more bookmarks" {
 			if Pop == "marks" {
 				hide_pop
+			} else if just_away "marks" {
+				AwayFrom = ""
 			} else {
 				show_pop "marks"
 			}
