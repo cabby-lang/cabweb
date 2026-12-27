@@ -337,5 +337,12 @@ switcher for the tab you were on, or puts the menu away. The menu's
 bigger on a phone, over the rest dimmed: a tap away puts it away.
 Closing the last tab leaves a new one in its place, rather than closing
 Cabweb.
+
+Cabweb can be the phone's **default browser**. The start page offers
+**Make Cabweb this phone's browser** until it is, and Android asks you;
+Android's Settings, under Default apps, chooses it too. Then links tapped
+in other apps open in Cabweb, in a new tab if it's already open. That
+needs Cabby 1.119.0 or newer (`--app-browser`).
+
 CI builds it and runs it in Android's emulator, with a site typed into
 the address bar, then tabs opened and every one closed.
