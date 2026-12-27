@@ -43,7 +43,7 @@ build/gui/%.cby: src/%.cby
 # WebView): cabweb.apk (Cabby's android/README.md says what that needs)
 GUI_SOURCES := $(patsubst src/%,build/gui/%,$(wildcard src/*.cby))
 apk: $(GUI_SOURCES)
-	$(CABBY) -c build/gui/cabweb.cby --android --app-name Cabweb --app-id org.cabby.cabweb -o cabweb.apk
+	$(CABBY) -c build/gui/cabweb.cby --android --app-name Cabweb --app-id org.cabby.cabweb --app-browser -o cabweb.apk
 
 cabweb-sync: src/sync_server.cby $(shell command -v $(CABBY))
 	$(CABBY) -c src/sync_server.cby -o cabweb-sync

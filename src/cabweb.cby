@@ -801,6 +801,9 @@ object browser : gtk.window {
 			Vault.forget M[7 to M.length - 1].to_long
 			sync_soon
 			show_own "passwords"
+		} else if M == "default browser" {
+			// (Android's question: Cabweb the phone's browser)
+			desktop.ask_default "browser"
 		} else if M == "import bookmarks" {
 			ask_open_file bookmarks_chosen
 		} else if M == "import" {
@@ -3195,6 +3198,10 @@ object browser : gtk.window {
 				Body += card_html P
 			}
 			Body += "</div>"
+			// (on a phone, not its browser yet: offered)
+			if gtk.one_window && !Private && !desktop.is_default("browser") {
+				Body += "<p style='margin-top:24px'><button id=defaultbrowser onclick=\"post('default browser')\">Make Cabweb this phone's browser</button></p>"
+			}
 		} else if Own == "bookmarks" {
 			Body = "<h1>Bookmarks</h1><p class=sub style='white-space:normal'>" + Click + " a name to change it; Enter keeps it. Drag one by its handle (⠿) to put it elsewhere, or move it with its arrows.</p>" +
 				"<p><button id=importbm onclick=\"post('import bookmarks')\">Import from another browser</button></p>"
