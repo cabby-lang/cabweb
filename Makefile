@@ -37,7 +37,7 @@ build/windows-$(WINDOWS):
 
 build/gui/%.cby: src/%.cby
 	mkdir -p build/gui
-	sed 's/^use gtk$$/use gui/; s/gtk\./gui./g' $< > $@
+	sed 's/^use gtk$$/use gui/; s/^use gtklook$$/use look/; s/gtk\./gui./g' $< > $@
 
 # Cabweb as an Android app (gui's windows, its pages the phone's own
 # WebView): cabweb.apk (Cabby's android/README.md says what that needs)
