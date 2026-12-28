@@ -107,6 +107,7 @@ object tab {
 	str Title          // its title, as it was last (a change in the background: it wants you)
 	bool Calls         // in the background, its title changed: a new message, a reply ("(2) Inbox")
 	str App            // a page added to the home screen, opened from there: its address (its Home); "" for a usual tab
+	str Waiting        // a tab from last time, not loaded till it's shown: its address ("cabweb:start" for an own page)
 }
 
 object browser : gtk.window {
@@ -211,6 +212,8 @@ object browser : gtk.window {
 	long Hover
 	double HoverX      // where the place the mouse is over is (as it was drawn last)
 	double HoverY
+	bool TabsChanged   // (the tabs, written down for next time, within a couple of seconds)
+	bool Restoring
 
 	void build {
 		set_title "Cabweb"
@@ -296,7 +299,126 @@ object browser : gtk.window {
 		add_shortcut "ctrl+7", tab_7
 		add_shortcut "ctrl+8", tab_8
 		add_shortcut "ctrl+9", tab_last
-		new_tab First.copy
+		// the tabs from last time (not loaded till each is looked at), and
+		// the address it was opened with in a new one; the settings'
+		// "restore_tabs no": a new tab only, as before
+		bool Restored = false
+		if !Private && settings.get("cabweb", "restore_tabs", "yes") != "no" {
+			// (opened with an address: last time's tabs behind it, none loaded)
+			Restored = restore_tabs First == ""
+		}
+		if !Restored || First != "" {
+			new_tab First.copy
+		}
+		every time.seconds(2), keep_tabs_soon
+	}
+
+	// ---- the tabs, kept for next time (not a private window's)
+
+	str tabs_file const {
+		return directories.save_folder("cabweb") + "/tabs"
+	}
+
+	// what a tab is, for next time: its address, or its own page's
+	// ("cabweb:history"); "" for none (a blank one, or an app's)
+	str tab_address long I const {
+		if Tabs[I].App != "" {
+			return ""
+		}
+		if Tabs[I].Waiting != "" {
+			return Tabs[I].Waiting.copy
+		}
+		if Tabs[I].Own != "" {
+			return "cabweb:" + Tabs[I].Own
+		}
+		str A = Tabs[I].Page.address
+		return A == "about:blank" ? "" : A.copy
+	}
+
+	// a tab's address, for its card: a tab from last time's, not loaded yet, too
+	str shown_of long I const {
+		str W = Tabs[I].Waiting.copy
+		if W != "" && !W.starts_with("cabweb:") {
+			return W
+		}
+		return Tabs[I].Page.address
+	}
+
+	void keep_tabs_soon {
+		if TabsChanged {
+			keep_tabs
+		}
+	}
+
+	void keep_tabs {
+		TabsChanged = false
+		if Private || Restoring {
+			return
+		}
+		list str Lines
+		long Shown = 0
+		for I in Tabs.length {
+			str A = tab_address I
+			if A == "" {
+				continue
+			}
+			if I == Current {
+				Shown = Lines.length
+			}
+			Lines.add A.replace("\t", " ").replace("\n", " ") + "\t" + page_title(I).replace("\t", " ").replace("\n", " ")
+		}
+		str Text = "shown\t" + Shown.text + "\n" + Lines.join("\n") + "\n"
+		files.write tabs_file + ".next", Text
+		files.rename tabs_file + ".next", tabs_file else {
+			return
+		}
+	}
+
+	// the tabs from last time, each made but not loaded (its title, as it
+	// was, on its card); the one shown then, shown and loaded (if Show);
+	// whether there were any
+	bool restore_tabs bool Show {
+		if !files.exists(tabs_file) {
+			return false
+		}
+		list str Lines = files.read(tabs_file).split "\n"
+		long Shown = 0
+		Restoring = true
+		long Made = 0
+		for L in Lines {
+			list str F = L.split "\t"
+			if F.length >= 2 && F[0] == "shown" {
+				Shown = F[1].is_int ? F[1].to_int : 0
+			} else if F.length >= 1 && F[0] != "" {
+				web.session In = web.session{.Id = Session.Id}
+				web.view Page = web.add_view_in self, In
+				long I = adopt Page
+				Tabs[I].Waiting = F[0].copy
+				Tabs[I].Title = F.length >= 2 ? F[1].copy : ""
+				Tabs[I].Page.set_visible false
+				Made++
+			}
+		}
+		Restoring = false
+		if Made == 0 {
+			return false
+		}
+		if Show {
+			show_tab Shown >= 0 && Shown < Made ? Shown : 0
+		}
+		return true
+	}
+
+	// a tab from last time, looked at: loaded now
+	void wake_tab long I {
+		str A = Tabs[I].Waiting.copy
+		Tabs[I].Waiting = ""
+		if A.starts_with "cabweb:" {
+			str Own = A[7 to]
+			show_own Own
+		} else {
+			Tabs[I].Page.go A
+		}
 	}
 
 	str accent const {
@@ -366,6 +488,10 @@ object browser : gtk.window {
 		for J in Tabs.length {
 			Tabs[J].Page.set_visible J == I && !Switching
 		}
+		if Tabs[I].Waiting != "" && !Switching {
+			wake_tab I
+		}
+		TabsChanged = true
 		if Row == "find" {
 			close_find
 		}
@@ -410,6 +536,7 @@ object browser : gtk.window {
 		Tabs[I].Page.close
 		forget_shot I
 		Tabs.remove_at I
+		TabsChanged = true
 		if I < Seen.length {
 			Seen.remove_at I
 		}
@@ -433,6 +560,15 @@ object browser : gtk.window {
 
 	// the tab's title as shown: the page's, its address, or Cabweb's own name for it
 	str page_title long I const {
+		// (a tab from last time, not loaded yet: its title then)
+		if Tabs[I].Waiting != "" {
+			if Tabs[I].Title != "" {
+				return Tabs[I].Title.copy
+			}
+			str W = Tabs[I].Waiting.copy
+			str Own = W.starts_with("cabweb:") ? W[7 to] : ""
+			return Own != "" ? own_title(Own) : shown_address(W)
+		}
 		if Tabs[I].Own != "" {
 			return own_title Tabs[I].Own
 		}
@@ -480,7 +616,10 @@ object browser : gtk.window {
 			if I != Current && T != Tabs[I].Title && Tabs[I].Title != "" && !Tabs[I].Page.loading && Tabs[I].Own == "" {
 				Tabs[I].Calls = true
 			}
-			Tabs[I].Title = T.copy
+			if Tabs[I].Waiting == "" {
+				Tabs[I].Title = T.copy
+			}
+			TabsChanged = true
 			// (its picture, drawn: shown on its card)
 			if Tabs[I].Shooting && files.exists(shot_file(I) + ".next") {
 				Tabs[I].Shooting = false
@@ -2332,7 +2471,7 @@ object browser : gtk.window {
 		SwitchShown.clear
 		str T = SwitchTyped.lower
 		for I in Tabs.length {
-			str Words = (page_title(I) + " " + Tabs[I].Page.address).lower
+			str Words = (page_title(I) + " " + shown_of(I)).lower
 			if T == "" || Words.contains(T) {
 				SwitchShown.add I
 			}
@@ -2540,8 +2679,8 @@ object browser : gtk.window {
 				Switcher.set_color Ink
 				Switcher.set_line_width 2.0
 				Switcher.arc X + 20.0, Y + 22.0, 6.0, 0.0, 6.2832 * Tabs[I].Page.progress
-			} else if icon_for(Tabs[I].Page.address) != "" && Tabs[I].Own == "" {
-				Switcher.image_fitted X + 12.0, Y + 14.0, 16.0, 16.0, icon_for(Tabs[I].Page.address)
+			} else if icon_for(shown_of(I)) != "" && Tabs[I].Own == "" {
+				Switcher.image_fitted X + 12.0, Y + 14.0, 16.0, 16.0, icon_for(shown_of(I))
 			} else {
 				Switcher.set_color On ? "@on_accent/40" : "@subtext/50"
 				Switcher.fill_round_rectangle X + 14.0, Y + 16.0, 12.0, 12.0, 3.0
@@ -2571,7 +2710,7 @@ object browser : gtk.window {
 			Switcher.set_font "Sans 12"
 			Switcher.set_color Soft
 			Switcher.clip X + 14.0, Y, CardW - 28.0, CardH
-			str A = Tabs[I].Own != "" ? "Cabweb" : shown_address(Tabs[I].Page.address)
+			str A = Tabs[I].Own != "" ? "Cabweb" : shown_address(shown_of(I))
 			if I == Current {
 				A += " · shown now"
 			}
@@ -2740,8 +2879,8 @@ object browser : gtk.window {
 				Bar.set_color Ink
 				Bar.set_line_width 2.0
 				Bar.arc X + 16.0, 24.0, 6.0, 0.0, 6.2832 * Tabs[I].Page.progress
-			} else if icon_for(Tabs[I].Page.address) != "" && Tabs[I].Own == "" {
-				Bar.image_fitted X + 8.0, 16.0, 16.0, 16.0, icon_for(Tabs[I].Page.address)
+			} else if icon_for(shown_of(I)) != "" && Tabs[I].Own == "" {
+				Bar.image_fitted X + 8.0, 16.0, 16.0, 16.0, icon_for(shown_of(I))
 			} else {
 				Bar.set_color On ? "@on_accent/40" : "@subtext/50"
 				Bar.fill_round_rectangle X + 10.0, 18.0, 12.0, 12.0, 3.0

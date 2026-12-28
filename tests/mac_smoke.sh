@@ -25,6 +25,8 @@ pass=0; fail=0
 run() {
 	local name=$1 script=$2
 	shift 2
+	# (each run starts with no tabs from the last)
+	find "$HOMEDIR" -path '*cabweb*' -name tabs -type f -delete 2>/dev/null
 	HOME="$HOMEDIR" XDG_DATA_HOME="$HOMEDIR/.local/share" XDG_CONFIG_HOME="$HOMEDIR/.config" \
 		XDG_CACHE_HOME="$HOMEDIR/.cache" CABBY_GUI_SCRIPT="$script; close" "$CABWEB" "$@" > "$TMP/$name.out" 2>&1
 	echo "$name: exit $?"

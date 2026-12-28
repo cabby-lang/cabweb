@@ -87,6 +87,8 @@ XDO_WAIT=3
 run() {
 	local name=$1 script=$2
 	shift 2
+	# (each run starts with no tabs from the last, unless KEEP_TABS=1)
+	[[ -n "${KEEP_TABS:-}" ]] || find "$HOMEDIR" -path '*cabweb*' -name tabs -type f -delete 2>/dev/null
 	local clicker=()
 	if [[ -n "$XDO" ]]; then
 		clicker=(sh -c 'w=$1; x=$2; shift 2; "$@" & sleep "$w"; eval "$x"; wait' sh "$XDO_WAIT" "$XDO")
@@ -127,6 +129,18 @@ check "bookmark" "Ownership and borrowing · Cabby|$SITE/demo.html" "$(sql 'SELE
 # (Down, Enter): the page again; then a link that wants its own tab
 run suggestion "wait 2000; shortcut ctrl+t; wait 500; key d; key e; key m; key o; wait 300; key down; key enter; wait 2500"
 check "visited again" "2" "$(sql "SELECT visits FROM history WHERE address = '$SITE/demo.html'")"
+
+# the tabs, kept for next time: two open (the second shown), Cabweb
+# closed; started again with no address, both back, the second shown and
+# loaded, the first not loaded till it's looked at
+run tabs-kept "wait 2000; shortcut ctrl+t; wait 500; key d; key e; key m; key o; wait 300; key down; key enter; wait 3500" "$SITE/welcome.html"
+TABS=$(find "$HOMEDIR" -path '*cabweb*' -name tabs -type f | head -1)
+check "tabs kept" "shown 1|$SITE/welcome.html|$SITE/demo.html" "$( [[ -n "$TABS" ]] && awk -F'\t' 'NR==1{print $1" "$2; next}{print $1}' "$TABS" | paste -sd'|')"
+WELCOME_BEFORE=$(sql "SELECT visits FROM history WHERE address = '$SITE/welcome.html'")
+DEMO_BEFORE=$(sql "SELECT visits FROM history WHERE address = '$SITE/demo.html'")
+KEEP_TABS=1 run tabs-back "wait 3000"
+check "tabs back: the shown one loaded" "$((DEMO_BEFORE + 1))" "$(sql "SELECT visits FROM history WHERE address = '$SITE/demo.html'")"
+check "tabs back: the other not loaded yet" "$WELCOME_BEFORE" "$(sql "SELECT visits FROM history WHERE address = '$SITE/welcome.html'")"
 
 # typed words are a search; an address without https:// is one
 run typed "wait 1500; key t; key w; key o; key .; key h; key t; key m; key l; key enter; wait 1500" "$SITE/demo.html"

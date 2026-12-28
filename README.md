@@ -30,6 +30,11 @@ cabweb --private [ADDRESS]
   Ctrl+W closes one, and Ctrl+1 to Ctrl+9 go to that tab. A link that
   wants a new tab gets one. With `tab_strip yes` in the settings, the
   strip of tabs is back, as before (with the dot on a tab that wants you).
+- **Tabs from last time.** Close Cabweb and start it again, and your tabs
+  are back, the one you were on shown. The others wait, with their titles
+  on their cards, and load when you look at them, so starting stays quick.
+  A private window's tabs aren't kept. `restore_tabs no` in the settings
+  starts with a new tab instead.
 - **Getting around.** Back, forward, reload and home. In the address bar
   (Ctrl+L) you can type an address, or words to search for (DuckDuckGo
   unless you choose another search). As you type, it suggests your
