@@ -42,7 +42,12 @@ build/gui/%.cby: src/%.cby
 # Cabweb as an Android app (gui's windows, its pages the phone's own
 # WebView): cabweb.apk (Cabby's android/README.md says what that needs)
 GUI_SOURCES := $(patsubst src/%,build/gui/%,$(wildcard src/*.cby))
-apk: $(GUI_SOURCES)
+# (its icon on the phone: the picture beside the program, with its name)
+build/gui/cabweb.png: data/cabweb-192.png
+	mkdir -p build/gui
+	cp $< $@
+
+apk: $(GUI_SOURCES) build/gui/cabweb.png
 	$(CABBY) -c build/gui/cabweb.cby --android --app-name Cabweb --app-id org.cabby.cabweb --app-browser -o cabweb.apk
 
 cabweb-sync: src/sync_server.cby $(shell command -v $(CABBY))
