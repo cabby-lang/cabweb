@@ -260,8 +260,8 @@ The address goes in the website's `sync.json`.
 
 ## Building
 
-Cabweb needs Cabby 1.111.0 or newer (for a page's picture, on the tab
-cards), with its gtk and web libraries, which need GTK 4 and
+Cabweb needs Cabby 1.122.0 or newer (for its address bar's box, which
+works as every Cabby app's does), with its gtk and web libraries, which need GTK 4 and
 WebKitGTK 6.0 (`gtk4 webkitgtk-6.0` on Arch, `libgtk-4-dev
 libwebkitgtk-6.0-dev` on Debian):
 
