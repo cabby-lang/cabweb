@@ -147,6 +147,7 @@ object browser : gtk.window {
 	bool Switching
 	str SwitchTyped
 	long SwitchAt          // the card chosen, in SwitchShown
+	long LastTab = -1      // the tab shown before this one (Ctrl+Tab's, to go back to)
 	list long SwitchShown  // the tabs the typing finds, by their place
 	list bool Seen         // each tab's been looked at since it opened (a new one in the background: not yet)
 	long TabsMade          // (each tab's number, for its picture's file)
@@ -477,6 +478,9 @@ object browser : gtk.window {
 		if I < 0 || I >= Tabs.length {
 			return
 		}
+		if I != Current {
+			LastTab = Current
+		}
 		Current = I
 		// (an app's bar is one card: its own height)
 		Bar.set_size 0, (int)bar_h
@@ -537,6 +541,7 @@ object browser : gtk.window {
 		forget_shot I
 		Tabs.remove_at I
 		TabsChanged = true
+		LastTab = LastTab == I ? -1 : (LastTab > I ? LastTab - 1 : LastTab)
 		if I < Seen.length {
 			Seen.remove_at I
 		}
@@ -2413,8 +2418,14 @@ object browser : gtk.window {
 			switch_move 1
 		} else {
 			open_switcher
-			// (the one before this, chosen to begin with: Ctrl+Tab, Enter, back and forth)
-			switch_move 1
+			// (the one shown before this, chosen to begin with: Ctrl+Tab,
+			// Enter, back and forth between the two)
+			long At = switch_place_of LastTab
+			if At >= 0 && LastTab != Current {
+				SwitchAt = At
+			} else {
+				switch_move 1
+			}
 		}
 	}
 
@@ -2435,6 +2446,12 @@ object browser : gtk.window {
 		Editing = ""
 		Bar.set_typing false
 		switch_filter
+		// (the tab you're on, chosen to begin with: Enter stays there)
+		long Here = switch_place_of Current
+		SwitchAt = Here >= 0 ? Here : 0
+		if shell.has "CABWEB_TELL" {
+			println "switcher: card " + (SwitchAt + 1).text + " of " + SwitchShown.length.text + " chosen"
+		}
 		for J in Tabs.length {
 			Tabs[J].Page.set_visible false
 		}
@@ -2480,6 +2497,16 @@ object browser : gtk.window {
 			SwitchAt = SwitchShown.length > 0 ? SwitchShown.length - 1 : 0
 		}
 		Switcher.redraw
+	}
+
+	// where tab I's card is in the switcher (-1: not there)
+	long switch_place_of long I const {
+		for K in SwitchShown.length {
+			if SwitchShown[K] == I {
+				return K
+			}
+		}
+		return -1
 	}
 
 	void switch_move long By {

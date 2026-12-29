@@ -150,6 +150,9 @@ check "typed not an address" "0" "$(sql "SELECT count(*) FROM history WHERE addr
 # before chosen; typing finds one; Enter goes to it (and nothing panics)
 run switcher "wait 2000; shortcut ctrl+t; wait 500; key escape; wait 200; shortcut ctrl+tab; wait 300; key d; key e; key m; wait 200; key enter; wait 500; shortcut ctrl+shift+a; wait 200; key escape; wait 300" "$SITE/demo.html"
 check "switcher" "0" "$(grep -c -i 'panic' "$TMP/switcher.out")"
+# the switcher opened on a second tab: that tab's card chosen, not the first's
+CABWEB_TELL=1 run switcher-here "wait 2000; shortcut ctrl+t; wait 500; key escape; wait 200; shortcut ctrl+shift+a; wait 300; key escape; wait 200" "$SITE/demo.html"
+check "switcher: the tab you're on chosen" "1" "$(grep -c '^switcher: card 2 of 2 chosen$' "$TMP/switcher-here.out")"
 # the tabs opened a while after the page's picture was taken (and never
 # shown): the card shows it, as a new one's drawn (it stopped Cabweb)
 run switcher-later "wait 7000; shortcut ctrl+shift+a; wait 1500; key escape; wait 200" "$SITE/demo.html"
