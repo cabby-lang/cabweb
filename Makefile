@@ -59,8 +59,14 @@ check: $(SOURCES)
 	$(CABBY) --check src/sync_server.cby
 	$(CABBY) --style src/sync_server.cby
 
+# (on a Mac, its own smoke test: the rest drive a Linux virtual display,
+# xvfb and xdotool, which a Mac hasn't)
 test: cabweb cabweb-sync
+ifeq ($(shell uname -s),Darwin)
+	tests/mac_smoke.sh ./cabweb
+else
 	CABWEB_WINDOWS=$(WINDOWS) tests/run.sh ./cabweb ./cabweb-sync
+endif
 
 # Cabweb as a Mac app (Cabweb.app: its icon in Launchpad, the Dock and
 # Spotlight), made from the program, data/Info.plist and data/cabweb.png
