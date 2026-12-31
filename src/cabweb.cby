@@ -3017,6 +3017,10 @@ object browser : gtk.window {
 		Bar.set_line_width 2.0
 		Bar.round_rectangle FieldX + 1.0, Y + 7.0, FieldW - 2.0, 36.0, gtk.look.Radius
 		zone FieldX, Y + 6.0, FieldW - 40.0, 38.0, "address", 0
+		if Typing {
+			// (on a phone, only a touch on it brings the keyboard back)
+			Bar.set_typing_at FieldX, Y + 6.0, FieldW, 38.0
+		}
 		str A = Tabs[Current].Page.address
 		bool Web = Tabs[Current].Own == "" && A != "about:blank" && A != ""
 		double TextX = FieldX + 14.0
@@ -3149,6 +3153,9 @@ object browser : gtk.window {
 			Bar.set_line_width 2.0
 			Bar.round_rectangle X + 1.0, ChipY + 1.0, FieldW - 2.0, 30.0, gtk.look.Radius
 			zone X, ChipY, FieldW, 32.0, "find", 0
+			if Editing == "find" {
+				Bar.set_typing_at X, ChipY, FieldW, 32.0
+			}
 			Bar.set_color "@subtext"
 			Bar.path X + 8.0, ChipY + 6.0, 0.8333, I_SEARCH
 			Bar.set_font "Sans 13"
