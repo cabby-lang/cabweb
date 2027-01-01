@@ -43,7 +43,7 @@ check() {
 	else
 		fail=$((fail+1))
 		echo "FAIL $1: wanted '$2', got '$3'"
-		tail -5 "$TMP"/*.out | sed 's/^/  | /'
+		tail -n 5 "$TMP"/*.out | sed 's/^/  | /'
 	fi
 }
 
@@ -56,7 +56,8 @@ check "visited again" "2" "$(sql "SELECT visits FROM history WHERE address = '$S
 
 rm -rf "$HOMEDIR/Downloads"
 run download "wait 4000" "$SITE/song.bin"
-check "downloaded" "300000" "$(stat -f %z "$HOMEDIR/Downloads/song.bin" 2>/dev/null)"
+# (its size by wc: a Mac's stat and GNU's, first in PATH with coreutils, differ)
+check "downloaded" "300000" "$(wc -c <"$HOMEDIR/Downloads/song.bin" 2>/dev/null | tr -d ' ')"
 check "nothing panics" "0" "$(cat "$TMP"/*.out | grep -c -i 'panic')"
 
 echo "mac: $pass passed, $fail failed"
