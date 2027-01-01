@@ -142,6 +142,16 @@ KEEP_TABS=1 run tabs-back "wait 3000"
 check "tabs back: the shown one loaded" "$((DEMO_BEFORE + 1))" "$(sql "SELECT visits FROM history WHERE address = '$SITE/demo.html'")"
 check "tabs back: the other not loaded yet" "$WELCOME_BEFORE" "$(sql "SELECT visits FROM history WHERE address = '$SITE/welcome.html'")"
 
+# a second window, while the first is open: a new tab (the address it's
+# opened with), not last time's tabs again; and its tabs not written over
+# the first's (else the next start has the second's)
+KEEP_TABS=1 run tabs-first "wait 9000" &
+FIRST=$!
+sleep 4
+KEEP_TABS=1 run tabs-second "wait 2500" "$SITE/welcome.html"
+wait "$FIRST"
+check "a second window: the first's tabs still kept" "shown 1|$SITE/welcome.html|$SITE/demo.html" "$( [[ -n "$TABS" ]] && awk -F'\t' 'NR==1{print $1" "$2; next}{print $1}' "$TABS" | paste -sd'|')"
+
 # typed words are a search; an address without https:// is one
 run typed "wait 1500; key t; key w; key o; key .; key h; key t; key m; key l; key enter; wait 1500" "$SITE/demo.html"
 check "typed not an address" "0" "$(sql "SELECT count(*) FROM history WHERE address LIKE '%two.html%'")"
