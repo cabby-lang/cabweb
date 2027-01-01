@@ -17,7 +17,8 @@
 //	                     another computer was first, so Cabweb merges and tries again)
 //
 // NAME is bookmarks, history or passwords (or cabmail, CabMail's accounts,
-// or cablife, CabLife's calendar).
+// cablife-me, who you are in CabLife and your household, the same on each
+// of your computers).
 //
 // Households: what's shared between accounts (a family's calendar), kept
 // the same way, for each of its members, locked with a key of its own that
@@ -421,7 +422,7 @@ object sync_server {
 	// (what it keeps: Cabweb's three, CabMail's accounts and CabLife's
 	// calendar, locked the same way)
 	bool known_name const str &Name const {
-		return Name == "bookmarks" || Name == "history" || Name == "passwords" || Name == "cabmail" || Name == "cablife"
+		return Name == "bookmarks" || Name == "history" || Name == "passwords" || Name == "cabmail" || Name == "cablife" || Name == "cablife-me"
 	}
 
 	void answer {
