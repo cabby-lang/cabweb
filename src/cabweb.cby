@@ -306,10 +306,13 @@ object browser : gtk.window {
 		// the address it was opened with in a new one; the settings'
 		// "restore_tabs no": a new tab only, as before
 		bool Restored = false
-		// (another Cabweb of yours running already: it has last time's tabs
-		// open, so this one's a new tab, and it keeps its tabs once that's
-		// closed; found among the programs running, no file locked)
-		Keeper = !Private && !another_running
+		// (another Cabweb of yours running already, keeping the tabs: it has
+		// last time's tabs open, so this one's a new tab, and it keeps its
+		// tabs once that's closed; the keeper's number in a file, looked
+		// for among the programs running, so one that's gone doesn't count)
+		if !Private && !another_running {
+			become_keeper
+		}
 		if Keeper && settings.get("cabweb", "restore_tabs", "yes") != "no" {
 			// (opened with an address: last time's tabs behind it, none loaded)
 			Restored = restore_tabs First == ""
@@ -357,7 +360,7 @@ object browser : gtk.window {
 		if !Keeper && !Private {
 			KeeperTicks++
 			if KeeperTicks % 5 == 0 && !another_running {
-				Keeper = true
+				become_keeper
 				TabsChanged = true
 			}
 		}
@@ -366,10 +369,20 @@ object browser : gtk.window {
 		}
 	}
 
-	// whether another Cabweb is running, yours (its windows, not this one;
-	// WebKit's own processes have names of their own)
+	// whether another Cabweb is keeping the tabs: the one whose number's in
+	// the keeper file, where this one keeps its things, if it's running
+	// (yours, not private, and not this one). Another home's Cabweb (a
+	// test's, beside yours) keeps its own, as it doesn't write here
 	bool another_running const {
+		if !files.exists(keeper_file) {
+			return false
+		}
+		str Said = files.read(keeper_file).trim
+		long Keeps = Said.is_long ? Said.to_long : 0
 		long Me = os.pid
+		if Keeps <= 0 || Keeps == Me {
+			return false
+		}
 		str Mine = ""
 		list os.program Found = os.programs_named "cabweb"
 		for P in Found {
@@ -378,11 +391,22 @@ object browser : gtk.window {
 			}
 		}
 		for P in Found {
-			if P.pid != Me && (Mine == "" || P.user == Mine) && !P.command.contains(" --private") {
+			if P.pid == Keeps && (Mine == "" || P.user == Mine) && !P.command.contains(" --private") {
 				return true
 			}
 		}
 		return false
+	}
+
+	// (which Cabweb keeps the tabs: its number)
+	str keeper_file const {
+		return directories.save_folder("cabweb") + "/keeper"
+	}
+
+	// this one keeps them now, and says so
+	void become_keeper {
+		Keeper = true
+		files.write keeper_file, os.pid.text + "\n"
 	}
 
 	void keep_tabs {
