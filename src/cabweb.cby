@@ -215,6 +215,8 @@ object browser : gtk.window {
 	double HoverY
 	bool TabsChanged   // (the tabs, written down for next time, within a couple of seconds)
 	bool Restoring
+	bool Keeper        // (this window writes its tabs down for next time: another running keeps its own)
+	int KeeperTicks
 
 	void build {
 		set_title "Cabweb"
@@ -304,7 +306,11 @@ object browser : gtk.window {
 		// the address it was opened with in a new one; the settings'
 		// "restore_tabs no": a new tab only, as before
 		bool Restored = false
-		if !Private && settings.get("cabweb", "restore_tabs", "yes") != "no" {
+		// (another Cabweb of yours running already: it has last time's tabs
+		// open, so this one's a new tab, and it keeps its tabs once that's
+		// closed; found among the programs running, no file locked)
+		Keeper = !Private && !another_running
+		if Keeper && settings.get("cabweb", "restore_tabs", "yes") != "no" {
 			// (opened with an address: last time's tabs behind it, none loaded)
 			Restored = restore_tabs First == ""
 		}
@@ -346,14 +352,42 @@ object browser : gtk.window {
 	}
 
 	void keep_tabs_soon {
+		// (another window kept the tabs: this one does, once it's closed;
+		// looked at every ten seconds)
+		if !Keeper && !Private {
+			KeeperTicks++
+			if KeeperTicks % 5 == 0 && !another_running {
+				Keeper = true
+				TabsChanged = true
+			}
+		}
 		if TabsChanged {
 			keep_tabs
 		}
 	}
 
+	// whether another Cabweb is running, yours (its windows, not this one;
+	// WebKit's own processes have names of their own)
+	bool another_running const {
+		long Me = os.pid
+		str Mine = ""
+		list os.program Found = os.programs_named "cabweb"
+		for P in Found {
+			if P.pid == Me {
+				Mine = P.user
+			}
+		}
+		for P in Found {
+			if P.pid != Me && (Mine == "" || P.user == Mine) && !P.command.contains(" --private") {
+				return true
+			}
+		}
+		return false
+	}
+
 	void keep_tabs {
 		TabsChanged = false
-		if Private || Restoring {
+		if Private || Restoring || !Keeper {
 			return
 		}
 		list str Lines
