@@ -6,6 +6,16 @@
 #
 # Usage: tests/run.sh ./cabweb [./cabweb-sync]
 set -u
+# (what the tests need, said once at the start, not as each test fails
+# without it: a small Debian, made with debootstrap, has none of these)
+missing=""
+command -v xvfb-run > /dev/null || missing="$missing xvfb-run (xvfb on Debian, xorg-server-xvfb on Arch)"
+command -v xauth > /dev/null || missing="$missing, xauth (xauth on Debian, xorg-xauth on Arch)"
+command -v python3 > /dev/null || missing="$missing, python3"
+if [ -n "$missing" ]; then
+	echo "tests: needs${missing#,}"
+	exit 1
+fi
 CABWEB=$(realpath "${1:-./cabweb}")
 SYNCER=$(realpath "${2:-./cabweb-sync}" 2>/dev/null || true)
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
